@@ -1,0 +1,73 @@
+---
+interface Props {
+  title?: string;
+}
+
+const { title } = Astro.props;
+---
+
+<div class="step-list-container my-6 rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-surface)]/50 p-4 sm:p-5">
+  {
+    title && (
+      <div class="mb-3 text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+        {title}
+      </div>
+    )
+  }
+  <div class="step-list-body">
+    <slot />
+  </div>
+</div>
+
+<style is:global>
+  .step-list-body ol {
+    list-style: none !important;
+    padding-left: 0 !important;
+    margin: 0 !important;
+    counter-reset: docs-step;
+  }
+
+  .step-list-body ol > li {
+    position: relative;
+    counter-increment: docs-step;
+    padding-left: 2.25rem;
+    padding-bottom: 1rem;
+    margin-top: 0 !important;
+  }
+
+  .step-list-body ol > li:last-child {
+    padding-bottom: 0;
+  }
+
+  /* 纵向连接线 */
+  .step-list-body ol > li:not(:last-child)::after {
+    content: '';
+    position: absolute;
+    left: 0.75rem;
+    top: 1.75rem;
+    bottom: 0.25rem;
+    width: 1px;
+    background-color: var(--color-border-warm);
+  }
+
+  /* 编号圆形步骤徽标 */
+  .step-list-body ol > li::before {
+    content: counter(docs-step);
+    position: absolute;
+    left: 0;
+    top: 0.125rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 1.5rem;
+    height: 1.5rem;
+    border-radius: 9999px;
+    background-color: var(--color-accent-soft);
+    border: 1px solid #fdba74;
+    color: var(--color-accent);
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+  }
+</style>

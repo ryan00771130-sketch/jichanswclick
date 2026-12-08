@@ -1,0 +1,296 @@
+---
+title: 'sing-box 桌面端与命令行实战：下一代通用代理平台配置模板'
+description: '面向开发者与进阶用户的 sing-box 桌面端指南，提供开箱即用的 JSON 分流模板与 FakeIP 配置。'
+category: 'desktop-clients'
+order: 4
+updatedAt: '2026-12-08'
+readingTime: '15 分钟'
+clients: ['sing-box', 'Windows', 'macOS', 'Linux']
+recommendedSlugs: ['xinglian', 'qingfeng', 'mohe']
+schemaType: 'TechArticle'
+keywords: ['sing-box 教程', 'sing-box 配置模板', 'FakeIP', 'Linux 代理']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import ClientDownloadCard from '../../../components/mdx/ClientDownloadCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+
+`sing-box` 凭借极低的内存占用、高度模块化的 JSON 配置架构、全协议原生支持（VLESS Reality / Hysteria2 / TUIC v5 / WireGuard / ShadowTLS）以及跨 Windows、macOS、Linux、Android、iOS 和 OpenWrt 软路由的**完全一致性**，已经成为 2027 年进阶开发者、Linux 桌面用户与基础设施工程师的首选通用代理平台。
+
+与传统客户端不同，sing-box 的核心设计哲学是「**单一二进制、声明式配置、零隐式魔法**」。本教程将带你从零梳理 sing-box 1.12+ 版本的全新配置规范（`rule_set` 规则集替代旧版 `geoip/geosite`）、完整的桌面端 TUN + FakeIP 生产级 JSON 模板、Linux `systemd` 守护进程部署以及常见迁移排错。
+
+<PickCard
+  slug="xinglian"
+  label="原生 sing-box 订阅推荐"
+  note="后台直接提供适配最新版 sing-box 的 JSON 订阅地址，免去手动转换规则的麻烦。"
+/>
+
+<ClientDownloadCard client="sing-box" />
+
+## 一、sing-box 桌面端形态选择：CLI 还是 GUI？
+
+在桌面端使用 sing-box，你可以根据自己的操作系统和使用习惯选择命令行原生内核或图形化前端：
+
+| 运行形态 | 适用平台 | 核心特点与推荐场景 |
+| :--- | :--- | :--- |
+| **sing-box 原生 CLI** | Linux / macOS / Windows | 极致轻量（常驻内存 15–30MB），适合配合 `systemd` / `launchd` 无感常驻后台，开发者首选 |
+| **SFM (sing-box for macOS)** | macOS (Apple Silicon / Intel) | 官方原生 Swift 客户端，集成苹果 Network Extension 与 iCloud，开箱即用 |
+| **GUI.for.SingBox / NekoBox** | Windows / Linux / macOS | 社区图形化前端，支持订阅管理、延迟测速与可视化分流编辑 |
+| **v2rayN 7.x (sing-box 内核)** | Windows / Linux | 适合习惯 v2rayN 操作逻辑、希望由图形界面自动生成 sing-box JSON 的用户 |
+
+<Callout type="warning" title="务必注意 sing-box 1.12+ 版本的破坏性语法变更">
+  从 `1.12.0` 版本起，sing-box 正式移除了旧版内置的 `geoip` / `geosite` 字段以及旧版 `dns-out` 写法，全面转向 **`rule_set`（二进制 `.srs` 规则集）** 和 **`action: hijack-dns`** 路由动作。网络上大量 2024 年前的旧教程配置在新版内核上会直接报 `unknown field` 无法启动，请务必以本文的现代模板为准。
+</Callout>
+
+## 二、快速安装与基础校验命令
+
+在 Linux 与 macOS 上，通过包管理器即可一键安装官方最新稳定版：
+
+<StepList title="各平台安装与版本核对步骤">
+  1. **macOS (Homebrew)**：在终端执行 `brew install sing-box`，安装完成后运行 `sing-box version` 确认版本号 `>= 1.12.0`。
+  2. **Linux (Debian / Ubuntu)**：执行官方一键脚本 `curl -fsSL https://sing-box.app/deb-install.sh | sudo sh`，或从 GitHub Releases 下载对应架构的 `.deb` / `.rpm` 包安装。
+  3. **Windows (Winget / Scoop)**：在 PowerShell 中执行 `scoop install sing-box` 或 `winget install SagerNet.sing-box`。
+  4. **配置语法预检**：在启动服务前，务必养成执行 `sing-box check -c config.json` 的习惯，它能在毫秒级内定位 JSON 语法错误或废弃字段。
+</StepList>
+
+## 三、开箱即用的桌面端生产级 JSON 配置模板
+
+下面是一份经过实测的 **sing-box 1.12+ 完整桌面端模板**，集成了：
+- **TUN 虚拟网卡 + Mixed 混合端口**（同时接管终端与浏览器）
+- **FakeIP + 国内/海外 DoH 分流 DNS**（彻底防 DNS 泄漏）
+- **远程 `.srs` 二进制规则集自动缓存**（国内直连、海外与 AI 走代理、广告拦截）
+
+```json
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "tag": "dns-remote",
+        "address": "https://1.1.1.1/dns-query",
+        "detour": "proxy"
+      },
+      {
+        "tag": "dns-local",
+        "address": "https://223.5.5.5/dns-query",
+        "detour": "direct"
+      },
+      {
+        "tag": "dns-fakeip",
+        "address": "fakeip"
+      }
+    ],
+    "rules": [
+      { "outbound": "any", "server": "dns-local" },
+      { "rule_set": "geosite-cn", "server": "dns-local" },
+      { "query_type": ["A", "AAAA"], "server": "dns-fakeip" }
+    ],
+    "fakeip": {
+      "enabled": true,
+      "inet4_range": "198.18.0.0/15",
+      "inet6_range": "fc00::/18"
+    },
+    "independent_cache": true
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": ["172.19.0.1/30"],
+      "auto_route": true,
+      "strict_route": true,
+      "stack": "mixed",
+      "route_exclude_address": [
+        "192.168.0.0/16",
+        "10.0.0.0/8",
+        "172.16.0.0/12"
+      ]
+    },
+    {
+      "type": "mixed",
+      "tag": "mixed-in",
+      "listen": "127.0.0.1",
+      "listen_port": 7897
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "selector",
+      "tag": "proxy",
+      "outbounds": ["auto", "node-hk-01", "node-us-01"]
+    },
+    {
+      "type": "urltest",
+      "tag": "auto",
+      "outbounds": ["node-hk-01", "node-us-01"],
+      "url": "https://www.gstatic.com/generate_204",
+      "interval": "10m"
+    },
+    {
+      "type": "vless",
+      "tag": "node-hk-01",
+      "server": "hk.example.com",
+      "server_port": 443,
+      "uuid": "YOUR-UUID-HERE",
+      "flow": "xtls-rprx-vision",
+      "tls": { "enabled": true, "server_name": "hk.example.com" }
+    },
+    {
+      "type": "hysteria2",
+      "tag": "node-us-01",
+      "server": "us.example.com",
+      "server_port": 443,
+      "password": "YOUR-PASSWORD-HERE",
+      "tls": { "enabled": true, "server_name": "us.example.com" }
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "rules": [
+      { "action": "sniff" },
+      { "protocol": "dns", "action": "hijack-dns" },
+      { "ip_is_private": true, "outbound": "direct" },
+      { "rule_set": ["geosite-cn", "geoip-cn"], "outbound": "direct" }
+    ],
+    "rule_set": [
+      {
+        "tag": "geosite-cn",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geosite/rule-set/geosite-cn.srs",
+        "download_detour": "proxy"
+      },
+      {
+        "tag": "geoip-cn",
+        "type": "remote",
+        "format": "binary",
+        "url": "https://raw.githubusercontent.com/SagerNet/sing-geoip/rule-set/geoip-cn.srs",
+        "download_detour": "proxy"
+      }
+    ],
+    "final": "proxy"
+  },
+  "experimental": {
+    "cache_file": {
+      "enabled": true,
+      "store_fakeip": true
+    },
+    "clash_api": {
+      "external_controller": "127.0.0.1:9090",
+      "external_ui": "ui"
+    }
+  }
+}
+```
+
+<Callout type="tip" title="为什么强烈建议开启 cache_file 与 store_fakeip？">
+  开启 `cache_file.enabled` 后，sing-box 会将远程下载的 `.srs` 规则集与 FakeIP 映射表持久化到本地 `cache.db` 中。即使重启电脑或服务，也无需重新下载规则集，且浏览器已打开的标签页不会因为 FakeIP 映射丢失而报错。
+</Callout>
+
+## 四、Linux 桌面端与服务器 `systemd` 常驻部署实战
+
+在 Ubuntu、Debian、Arch Linux 或 Fedora 桌面环境中，将 sing-box 注册为 `systemd` 系统服务是最稳定、最优雅的运行方式。开机后内核自动拉起 `utun` 虚拟网卡，无需每次手动打开终端窗口，也不会因为误关窗口导致断网：
+
+```bash
+# 1. 将配置放入标准目录并校验语法
+sudo mkdir -p /etc/sing-box
+sudo cp config.json /etc/sing-box/config.json
+sudo sing-box check -c /etc/sing-box/config.json
+
+# 2. 启动并设置开机自启（官方 deb/rpm 包已内置 sing-box.service）
+sudo systemctl enable --now sing-box
+
+# 3. 实时查看运行日志与分流状态
+sudo journalctl -u sing-box -f --no-pager
+```
+
+如果你习惯通过图形界面查看实时网速、测速或手动切换不同地区的出口节点，只需在配置中保留上述的 `experimental.clash_api` 段，然后在浏览器打开 **Yacd** 或 **Metacubexd** 开源面板，后端地址填入 `http://127.0.0.1:9090`，即可像操作 Clash Verge 一样可视化管理所有策略组、查看当前活跃连接以及实时排查规则命中情况。
+
+### 在 macOS 与 Windows 上使用 CLI 的实用技巧
+
+对于偏好极简命令行的 macOS 开发者，可以利用 Homebrew 内置的服务管理命令直接将 sing-box 托管给系统 `launchd`：`sudo brew services start sing-box`。配置文件默认位于 `/opt/homebrew/etc/sing-box/config.json`（Apple Silicon 机型），修改配置后执行 `sudo brew services restart sing-box` 即可完成热重载。
+
+而在 Windows 环境下，若你不想每次都开着黑框 PowerShell 窗口，可以借助轻量级服务封装工具 `NSSM` 或 Windows 任务计划程序，将 `sing-box.exe run -c D:\sing-box\config.json` 注册为高权限后台服务，实现与 Clash Verge 服务模式完全一致的无感体验，同时内存占用不到图形客户端的三分之一。
+
+## 五、性能优化、规则集架构与协议栈调优
+
+sing-box 之所以在 2027 年成为进阶用户与软路由玩家的首选，不仅在于它支持全协议，更在于它把底层的网络调优参数完全透明地开放给了用户。针对不同的桌面使用场景，你可以从以下四个维度进行精细化调优：
+
+1. **TUN 协议栈选型 (`stack`)**：Linux 桌面端与服务器优先使用 `system`（完全依赖操作系统内核态 TCP 协议栈，单核轻松跑满千兆带宽，CPU 占用极低）；Windows 与 macOS 桌面端推荐使用 `mixed`（TCP 流量走高性能的 `system` 栈，UDP 流量走兼容性极佳的 `gvisor` 栈，能有效避免部分游戏与语音软件的 UDP 丢包问题）。
+2. **高丢包与晚高峰弱网优化**：在服务商支持的前提下，优先选用 `hysteria2` 或 `tuic` 出站协议。这两种协议底层基于 QUIC/UDP 传输，内置现代拥塞控制算法（如 Brutal / BBR），在跨国海底光缆晚高峰抖动或酒店/校园网高丢包环境下，能够保持远超传统 TCP 协议的单线程下载吞吐与网页打开速度。
+3. **二进制 `.srs` 规则集的内存优势**：相比早期加载完整 `geosite.db` / `geoip.db` 动辄吃掉 80MB–150MB 内存，sing-box 1.12+ 全面推行的 `.srs`（sing-box rule-set）二进制编译格式支持按需加载。你只需要在 `route.rule_set` 中声明实际用到的国内域名、国内 IP、AI 域名与广告拦截规则集，整个内核常驻内存可以稳稳压在 25MB 以内。
+4. **精细化 AI 与研发分流隔离**：可以在 `route.rule_set` 中额外引入社区维护的 `geosite-openai.srs` 与 `geosite-anthropic.srs`，并在 `route.rules` 中将其指向独立的纯净美/日住宅节点组，同时将 GitHub、Docker Hub、PyPI 指向低延迟新加坡或日本高速专线，确保 AI 账号不因频繁跳区触发风控，代码拉取与镜像构建也能跑满本地宽带。
+
+### 生产环境常见配置陷阱自查清单
+
+在自己动手编写或修改 `config.json` 时，以下三个细节最容易导致「能启动但上不了网」：
+- **忘记添加 `sniff` 嗅探动作**：在 1.12+ 版本中，必须在 `route.rules` 的最顶部保留 `{ "action": "sniff" }`，内核才能从 TLS ClientHello 与 HTTP Host 头中还原出真实域名，从而让基于域名的分流规则与 FakeIP 正常工作。
+- **DNS 回环死锁**：务必在 `dns.rules` 最前面加上 `{ "outbound": "any", "server": "dns-local" }`（或将代理服务器自身的域名解析交给 `dns-local`），否则内核在连接代理服务器域名时如果又试图通过代理去解析它自己，就会陷入死循环导致彻底断网。
+- **忽略本地私有 IP 直连**：务必保留 `{ "ip_is_private": true, "outbound": "direct" }`，确保局域网 NAS、路由器管理后台、本地开发服务器（`localhost`）以及公司内网地址不会误入代理出口。
+
+## 六、多方案对照与原生 sing-box 订阅推荐
+
+手写和维护几十个节点的 JSON 非常耗时，选择**后台原生下发最新版 sing-box JSON 订阅**的服务商可以节省大量维护精力：
+
+<CompareSnippet
+  slugs={['xinglian', 'qingfeng', 'mohe']}
+  title="原生适配 sing-box 桌面端与软路由方案对比"
+/>
+
+<PickCard
+  slug="qingfeng"
+  label="纯净落地与开发者首选"
+  note="美日原生商宽/住宅 IP，支持 VLESS Reality 与 Hysteria2，配合 sing-box 分流极稳。"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [Clash Verge Rev 覆写脚本实战：自定义 AI / 开发工具分流规则](/docs/desktop-clients/clash-verge-override-rules)
+> 2. [Shadowrocket 小火箭快速上手：订阅导入、按需连接与省电策略](/docs/mobile-clients/shadowrocket-quickstart)
+> 3. [IEPL vs IPLC vs BGP 中转：跨境专线架构与 VLESS/Trojan 协议解析](/docs/protocols-lines/iepl-vs-iplc-vs-transit)
+> 4. [大佬云深度评测（2027 实测）：IEPL 专线晚高峰稳定性与不限时随心包解析](/docs/provider-reviews/dalaoyun)
+> 5. [光速云深度评测（2027 实测）：IEPL 企业级内网专线与 147 永久不限时包解析](/docs/provider-reviews/guangsuyun)
+> 6. [晚高峰断流、高丢包与油管 4K 卡顿排查清单](/docs/troubleshooting/peak-hour-packet-loss-fix)
+{/* INTERLOCK_END */}
+
+## 七、常见问题与深度排错 (FAQ)
+
+| 常见故障现象 | 核心排查方向 | 快速解决动作 |
+| :--- | :--- | :--- |
+| **启动报错 `unknown field "geoip"` 或 `deprecated`** | 配置仍在使用 1.11 之前的旧版语法 | 将 `geoip/geosite` 替换为 `rule_set` 二进制规则集，并用 `sing-box check` 校验 |
+| **首次启动卡在下载 `.srs` 规则集** | `download_detour` 指向直连导致 GitHub 被墙 | 将 `download_detour` 设为 `proxy` 代理组，或手动下载 `.srs` 改为 `type: local` |
+| **Linux 开启 TUN 后 Docker 容器无法联网** | `strict_route` 劫持了 `docker0` 网桥流量 | 在 `route_exclude_address` 中排除 `172.17.0.0/16` 等 Docker 网段 |
+| **FakeIP 模式下 `ping google.com` 返回 `198.18.x.x`** | 这是 FakeIP 正常工作的标志，并非故障 | 无需担心，使用 `curl -I https://www.google.com` 验证实际 HTTP 连通性即可 |
+
+### Q1: sing-box 和 Mihomo (Clash.Meta) 到底该怎么选？
+两者都是目前最顶尖的开源代理内核。如果你主要在 Windows/macOS 桌面端使用、喜欢成熟的图形界面与丰富的现成覆写脚本，选 **Clash Verge Rev (Mihomo)** 更省心；如果你同时管理 Linux 服务器、OpenWrt 软路由和 macOS，追求全平台一份 JSON 配置走天下以及极致的内存控制，**sing-box** 是更好的长期选择。
+
+### Q2: 为什么我按照模板配置后，`dns-remote` 依然解析超时？
+请检查 `dns-remote` 中的 `"detour": "proxy"` 是否与你 `outbounds` 中的代理组 `tag` 完全一致。如果 `detour` 拼写错误或指向了不可用的节点，所有海外域名解析都会卡死。
+
+### Q3: 如何在 sing-box 中排查某条域名究竟命中了哪条分流规则？
+将 `log.level` 临时改为 `"info"` 或 `"debug"`，重启 sing-box 后查看日志（Linux 用 `journalctl -u sing-box -f`），日志会清晰打印出每条连接的 `inbound`、嗅探到的域名、命中的规则索引以及最终路由的 `outbound`。
+
+### Q4: 我的服务商只提供 Clash YAML 订阅，怎么转成 sing-box JSON？
+可以使用开源转换工具（如 `sing-box` 生态的 `sub-store` 自建后端），或者直接使用内置自动转换能力的客户端（如 `v2rayN 7.x`、`GUI.for.SingBox`）。不过最稳妥的方式仍是优先选用原生提供 sing-box 订阅的服务商。
+
+### Q5: Linux 下非 root 用户能否启动 sing-box 的 TUN 模式？
+可以。无需每次使用 `sudo`，只需给 `sing-box` 二进制文件授予 `CAP_NET_ADMIN` 能力即可：
+`sudo setcap cap_net_admin,cap_net_bind_service=+ep $(which sing-box)`
+完成后普通用户即可直接拉起 `utun` 虚拟网卡。需要注意的是，每次通过包管理器升级 `sing-box` 二进制文件后，该文件能力标记可能会被重置，重新执行一次上述命令即可恢复免提权运行。
+
+### Q6: 如何在不重启整个服务的情况下，让 sing-box 平滑热更新远程节点与规则集？
+在生产或日常开发环境中，频繁重启 `sing-box` 会导致正在进行的 SSH 会话、长连接编译或大文件下载中断。对于远程 `.srs` 规则集，sing-box 内置了后台定时轮询机制（默认每 24 小时自动检查更新并在内存中热替换，不会断开现有连接）；如果修改了本地 `config.json` 中的节点或路由，建议先执行 `sing-box check -c /etc/sing-box/config.json` 确认零语法错误，再通过 `sudo systemctl reload sing-box`（或发送 `SIGHUP` 信号）平滑重载配置，将网络中断时间压缩至毫秒级。
+
+### Q7: 在多网卡环境（例如同时插着公司内网有线网和个人热点 Wi-Fi）下，sing-box 会不会选错出口？
+默认开启 `route.auto_detect_interface: true` 后，sing-box 会自动追踪操作系统的默认网关路由表并绑定当前主出口网卡。但在同时存在有线内网与无线外网的复杂双网卡环境下，系统路由跃点数（Metric）偶尔会发生抖动。此时建议在 `route` 中关闭自动检测，改为显式指定 `default_interface`（例如 Linux 下的 `"eth0"` 或 `"wlan0"`，macOS 下的 `"en0"`），或者在 `inbounds` 的 TUN 配置里通过 `exclude_interface` 排除公司内网专用网卡，即可彻底避免双网卡流量串线与断流问题。

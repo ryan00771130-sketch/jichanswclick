@@ -1,0 +1,112 @@
+---
+import { getCollection } from 'astro:content';
+import { DOC_CATEGORIES } from '../content.config';
+
+const allDocs = await getCollection('docs', ({ data }) => !data.draft);
+
+const footerGroups = DOC_CATEGORIES.map((cat) => {
+  const items = allDocs
+    .filter((d) => d.data.category === cat.id)
+    .sort((a, b) => a.data.order - b.data.order);
+  return { ...cat, items };
+});
+
+// 全站高频长尾词聚合直达（全部指向真实存在的文档页）
+const LONG_TAIL_LINKS = [
+  { label: '2027 机场推荐与避坑', href: '/docs/buying-guide/2027-airport-selection-guide' },
+  { label: '性价比月付节点', href: '/docs/buying-guide/budget-monthly-plans' },
+  { label: '按量不限时流量包', href: '/docs/buying-guide/pay-as-you-go-backup-guide' },
+  { label: '跨境电商团队专线', href: '/docs/buying-guide/team-and-ecommerce-lines' },
+  { label: '机场跑路前兆识别', href: '/docs/buying-guide/avoid-scams-and-multipliers' },
+  { label: 'Clash Verge Rev 教程', href: '/docs/desktop-clients/clash-verge-rev-setup' },
+  { label: 'v2rayN 7.x 双内核', href: '/docs/desktop-clients/v2rayn-windows-guide' },
+  { label: 'macOS Stash 配置', href: '/docs/desktop-clients/stash-macos-guide' },
+  { label: 'sing-box 桌面模板', href: '/docs/desktop-clients/sing-box-desktop-guide' },
+  { label: 'Clash 覆写分流脚本', href: '/docs/desktop-clients/clash-verge-override-rules' },
+  { label: 'Shadowrocket 小火箭', href: '/docs/mobile-clients/shadowrocket-quickstart' },
+  { label: 'Quantumult X 圈X', href: '/docs/mobile-clients/quantumult-x-guide' },
+  { label: 'Loon iOS 插件教程', href: '/docs/mobile-clients/loon-ios-guide' },
+  { label: 'Android FlClash 保活', href: '/docs/mobile-clients/android-flclash-guide' },
+  { label: '手机锁屏断连排查', href: '/docs/mobile-clients/mobile-reconnect-optimization' },
+  { label: 'IEPL vs IPLC 专线', href: '/docs/protocols-lines/iepl-vs-iplc-vs-transit' },
+  { label: 'Hysteria2 弱网满速', href: '/docs/protocols-lines/hysteria2-protocol-explained' },
+  { label: 'VLESS Reality vs Trojan', href: '/docs/protocols-lines/vless-reality-vs-trojan' },
+  { label: '三网晚高峰 QoS 入口', href: '/docs/protocols-lines/isp-peak-qos-and-entries' },
+  { label: '链式代理与住宅家宽', href: '/docs/protocols-lines/chained-proxy-residential-ip' },
+  { label: '订阅拉取失败 / TLS 超时', href: '/docs/troubleshooting/subscription-fetch-failed' },
+  { label: 'DNS 泄漏与污染修复', href: '/docs/troubleshooting/dns-leak-and-pollution-fix' },
+  { label: '晚高峰丢包 4K 卡顿', href: '/docs/troubleshooting/peak-hour-packet-loss-fix' },
+  { label: 'Git / NPM 终端代理', href: '/docs/troubleshooting/terminal-git-npm-proxy-fix' },
+  { label: '国内网站变慢分流修复', href: '/docs/troubleshooting/domestic-sites-slow-fix' },
+  { label: 'ChatGPT 降智与 Claude 风控', href: '/docs/ai-streaming/claude-chatgpt-clean-ip-guide' },
+  { label: 'Cursor / Gemini IDE 代理', href: '/docs/ai-streaming/cursor-gemini-ide-proxy-guide' },
+  { label: 'Netflix / Disney+ 4K 解锁', href: '/docs/ai-streaming/netflix-disney-4k-unlock' },
+  { label: 'TikTok 双 ISP 原生家宽', href: '/docs/ai-streaming/tiktok-residential-isp-guide' },
+  { label: 'Claude / OpenAI API 403', href: '/docs/ai-streaming/ai-api-stable-proxy-guide' },
+] as const;
+---
+
+<footer class="mt-16 border-t border-[var(--color-border-warm)] bg-[var(--color-surface)] text-[var(--color-ink-secondary)]">
+  <div class="mx-auto max-w-[1440px] px-4 py-12 sm:px-6 lg:px-8">
+    <!-- 1. 6 大分类全站文档站点地图（每类完整列出全部长尾文档） -->
+    <div class="grid grid-cols-1 gap-8 sm:grid-cols-2 lg:grid-cols-3">
+      {
+        footerGroups.map((group) => (
+          <div>
+            <div class="mb-3 flex items-center gap-1.5 text-xs font-bold text-[var(--color-ink)]">
+              <span class="num-mono text-[var(--color-accent)]">{group.code}.</span>
+              <span>{group.shortTitle}</span>
+            </div>
+            <ul class="space-y-1.5">
+              {group.items.map((doc) => (
+                <li>
+                  <a
+                    href={`/docs/${doc.id}`}
+                    class="block text-xs leading-relaxed text-[var(--color-ink-secondary)] no-underline transition-colors hover:text-[var(--color-accent)] hover:underline"
+                  >
+                    {doc.data.title}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
+        ))
+      }
+    </div>
+
+    <!-- 2. 全站高频长尾词专题聚合索引 -->
+    <div class="mt-10 border-t border-[var(--color-border-warm)] pt-8">
+      <div class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-[var(--color-ink-muted)]">
+        高频长尾词与排障专题直达
+      </div>
+      <div class="flex flex-wrap gap-2">
+        {
+          LONG_TAIL_LINKS.map((item) => (
+            <a
+              href={item.href}
+              class="rounded-md border border-[var(--color-border-warm)] bg-white px-2.5 py-1 text-[11.5px] text-[var(--color-ink-secondary)] no-underline transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+            >
+              {item.label}
+            </a>
+          ))
+        }
+      </div>
+    </div>
+
+    <!-- 3. 底部品牌声明与元数据 -->
+    <div class="mt-10 flex flex-col items-start justify-between gap-3 border-t border-[var(--color-border-warm)] pt-6 text-xs text-[var(--color-ink-muted)] sm:flex-row sm:items-center">
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span class="font-semibold text-[var(--color-ink)]">机场走廊 · 2027机场推荐实测百科</span>
+        <span>·</span>
+        <span>全站价格与优惠码均由 <code class="font-mono">providers.ts</code> 单点实时驱动</span>
+      </div>
+      <div class="num-mono flex items-center gap-3">
+        <span>收录文档 {allDocs.length} 篇</span>
+        <span>·</span>
+        <a href="/" class="hover:text-[var(--color-accent)] no-underline">首页</a>
+        <a href="/about" class="hover:text-[var(--color-accent)] no-underline">实测方法论与披露</a>
+        <a href="/#provider-matrix" class="hover:text-[var(--color-accent)] no-underline">2027机场推荐 服务商速查表</a>
+      </div>
+    </div>
+  </div>
+</footer>

@@ -1,0 +1,200 @@
+---
+title: 'DNS 污染与 DNS 泄漏彻底排查：FakeIP 与 DoH 正确配置'
+description: '解决节点延迟正常但网页打不开、地区定位漂移等问题，手把手配置 FakeIP 与加密 DNS (DoH/DoT)。'
+category: 'troubleshooting'
+order: 2
+updatedAt: '2026-12-08'
+readingTime: '15 分钟'
+clients: ['Clash Verge Rev', 'Shadowrocket', 'sing-box']
+recommendedSlugs: ['huanqiuti', 'qingfeng', 'yunjie']
+schemaType: 'FAQPage'
+keywords: ['DNS 泄漏', 'DNS 污染', 'FakeIP', 'DoH 配置']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+
+在跨境网络排障中，有一类现象极具迷惑性：客户端里所有节点测速都是绿灯（30ms~50ms），但浏览器打开网页却频繁提示 `ERR_CONNECTION_RESET`、`DNS_PROBE_FINISHED_NXDOMAIN`，或者明明连着日本/美国节点，访问 ChatGPT、Claude 或流媒体时却依然提示「所在地区不可用」。
+
+这些问题的核心根源，几乎都指向同一个底层环节——**DNS 污染（DNS Poisoning）与 DNS 泄漏（DNS Leak）**。本文将带你彻底搞懂 DNS 解析在代理链路中的流向，用命令行快速检测是否存在污染与泄漏，并给出 Clash Verge Rev（Mihomo）、Shadowrocket 与 sing-box 的标准 `FakeIP + DoH` 防泄漏配置方案。
+
+<Callout type="tip" title="浏览器侧务必同步关闭「安全 DNS」冲突">
+  当代理客户端已经开启 `TUN + FakeIP` 模式时，强烈建议在 Chrome / Edge 的「隐私和安全 → 安全」设置中**关闭「使用安全 DNS」**。因为浏览器内置的 DoH 会绕过操作系统的默认 DNS 端口（53），直接向外部发起加密查询，从而与客户端的 FakeIP 虚拟网卡劫持产生严重冲突，导致规则分流失效或网页长时间转圈。
+</Callout>
+
+## 一、DNS 污染 vs DNS 泄漏：本质区别与典型症状对照
+
+很多用户容易把「DNS 污染」和「DNS 泄漏」混为一谈，实际上它们发生在不同的环节，对应的症状和修复思路也完全不同：
+
+| 异常现象 / 报错信息 | 属于污染还是泄漏 | 底层发生机制 | 典型后果 |
+| :--- | :--- | :--- | :--- |
+| `DNS_PROBE_FINISHED_NXDOMAIN` / `ERR_CONNECTION_RESET` | **DNS 污染** | 本地运营商拦截 UDP 53 端口明文查询，抢答返回虚假 IP | 海外网站完全打不开，或证书报 `ERR_CERT_COMMON_NAME_INVALID` |
+| 节点测速绿灯，但浏览器一直「正在解析主机」 | **DNS 污染 / 配置环路** | 客户端配置的海外上游 DNS 自身无法直连，形成死锁 | 所有网页卡顿 10 秒以上才超时 |
+| 连着美区节点，ChatGPT / Netflix 仍提示地区受限 | **DNS 泄漏** | 域名查询未走代理隧道，直接由本地宽带 DNS 发出，暴露真实归属地 | 触发风控封号、流媒体解锁失败、广告定位漂移 |
+| 开启代理后国内网站（淘宝/微信）访问极慢 | **DNS 分流错误** | 国内域名被发往海外 DNS 解析，返回了海外 CDN 节点 IP | 国内流量绕道海外再回国，延迟飙升至 200ms+ |
+| 局域网 NAS / 路由器后台（`192.168.x.x`）无法访问 | **FakeIP 过滤缺失** | 局域网私有域名被 FakeIP 错误接管，返回了 `198.18.x.x` 虚拟 IP | 内网服务、打印机、SMB 共享全部失联 |
+
+## 二、3 分钟检测你的网络是否存在 DNS 污染与泄漏
+
+在修改任何配置之前，先通过命令行和在线工具采集当前网络的真实 DNS 行为。
+
+### 1. 命令行检测 DNS 污染（Windows / macOS / Linux）
+
+打开终端（Windows PowerShell 或 macOS/Linux Bash），分别使用默认本地 DNS 和加密/公共 DNS 查询同一个海外域名，对比返回的 IP 地址：
+
+```powershell
+# Windows PowerShell：测试本地默认 DNS 解析结果
+nslookup www.google.com
+
+# 对比查看系统当前网卡绑定的 DNS 服务器地址
+Get-DnsClientServerAddress -AddressFamily IPv4 | Where-Object { $_.ServerAddresses.Count -gt 0 }
+
+# 刷新 Windows 本地 DNS 缓存（修改配置后必做）
+ipconfig /flushdns
+```
+
+```bash
+# macOS / Linux：使用 dig 查看解析路径与返回的 A 记录
+dig www.google.com +short
+
+# 检查是否命中了 FakeIP 网段（198.18.0.0/15）
+# 如果开启了 Clash FakeIP，正常应该返回类似 198.18.0.x 的虚拟 IP
+dig chatgpt.com +short
+
+# macOS 刷新本地 DNS 缓存
+sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder
+```
+
+**判读标准**：
+- 如果你已经开启了 Clash 的 `TUN + FakeIP`，查询 `chatgpt.com` 或 `google.com` 时，终端返回的应当是 `198.18.x.x` 网段的虚拟 IP。如果返回了真实的公网 IP（尤其是已知的污染 IP），说明客户端的 DNS 接管并未生效。
+- 在直连状态下，如果 `nslookup` 返回的 IP 与实际服务商 ASN 完全不符（例如把 Google 解析到无关的海外机房 IP），即可确认存在本地 UDP 53 污染。
+
+### 2. 在线工具检测 DNS 泄漏
+
+开启代理（规则模式）后，在浏览器中访问 `browserleaks.com/dns` 或 `dnsleaktest.com`（点击 Extended Test）：
+- **安全状态**：检测结果中显示的 DNS 服务器归属地应当与你当前所选的**代理节点所在国家/地区**一致，或者全部显示为 Cloudflare / Google 等公共海外出口 DNS，**绝对不能出现国内三大运营商（China Telecom / Unicom / Mobile）的 DNS 节点**。
+- **存在泄漏**：如果列表里同时出现了你的代理节点 IP 和国内宽带运营商的 DNS 服务器，说明存在严重的 DNS 泄漏，必须立即修复客户端的 DNS 配置。
+
+## 三、核心原理解析：为什么 FakeIP + 分流 DoH 是最优解
+
+传统的 `redir-host` 模式在收到浏览器请求时，必须先在本地把域名解析成真实 IP，再拿这个 IP 去匹配分流规则。这不仅会增加一次完整的 DNS 往返延迟，而且一旦本地解析阶段遭遇污染，后续即使走代理也无济于事。
+
+而现代内核（Mihomo / sing-box / Shadowrocket）广泛采用的 **FakeIP 架构** 彻底改变了流程：
+1. **瞬间响应**：当浏览器查询 `claude.ai` 时，本地客户端不等待远端 DNS 返回，而是立刻从保留网段 `198.18.0.0/15` 中分配一个虚拟 IP（如 `198.18.0.12`）给浏览器，本地解析耗时几乎为 `0ms`。
+2. **携带真实域名出站**：客户端在内部记录了 `198.18.0.12 <-> claude.ai` 的映射表。当浏览器向 `198.18.0.12` 发起 TCP/TLS 连接时，客户端拦截该数据包，将其还原为原始域名 `claude.ai`，直接通过加密隧道发给海外代理节点，由**海外节点在境外完成最终 DNS 解析**。
+3. **彻底根绝污染与泄漏**：由于海外域名全程从未在本地向运营商发起过明文查询，本地 ISP 既无法污染解析结果，也无法窥探你访问了哪些海外域名。
+
+## 四、Clash Verge Rev（Mihomo 内核）防泄漏标准配置
+
+如果你使用的订阅没有内置完善的 DNS 配置，可以在 Clash Verge Rev 的「订阅 → 全局扩展配置（Merge）」中注入以下经过实测验证的黄金 DNS 模板：
+
+```yaml
+dns:
+  enable: true
+  ipv6: false
+  listen: 0.0.0.0:1053
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  # 关键：防止国内基础服务、NTP 对时与局域网设备被 FakeIP 误伤
+  fake-ip-filter:
+    - "*.lan"
+    - "*.local"
+    - "localhost.ptlogin2.qq.com"
+    - "+.stun.*.*"
+    - "+.stun.*.*.*"
+    - "time.*.com"
+    - "ntp.*.com"
+    - "+.msftconnecttest.com"
+    - "+.msftncsi.com"
+  # 用于解析下方 DoH 域名本身的引导 DNS（必须为纯 IP）
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  # 默认解析国内域名，走国内加密 DoH，兼顾速度与防劫持
+  nameserver:
+    - https://dns.alidns.com/dns-query
+    - https://doh.pub/dns-query
+  # 针对海外/被污染域名的 Fallback 加密 DNS
+  fallback:
+    - https://dns.google/dns-query
+    - https://cloudflare-dns.com/dns-query
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+    ipcidr:
+      - 240.0.0.0/4
+      - 0.0.0.0/32
+```
+
+<StepList title="应用配置后的 4 步收尾操作">
+  1. **开启 TUN 模式并启用 DNS 劫持**：在 Clash Verge Rev 左侧「设置」中开启「TUN 模式」，确保服务模式（Service Mode）已安装并处于运行状态。
+  2. **关闭浏览器内置安全 DNS**：在 Chrome / Edge / Firefox 设置中关闭「使用安全 DNS（DoH）」，让所有 DNS 请求统一交由系统网卡与 Clash 接管。
+  3. **清理系统与浏览器 DNS 缓存**：在终端运行 `ipconfig /flushdns`（Windows）或 `killall -HUP mDNSResponder`（macOS），并在 Chrome 地址栏输入 `chrome://net-internals/#dns` 点击「Clear host cache」。
+  4. **复测防泄漏状态**：重新打开 `browserleaks.com/dns`，确认列表中不再出现任何国内运营商 DNS，且国内网站（如 B 站、淘宝）依然保持毫秒级直连加载。
+</StepList>
+
+## 五、Shadowrocket（小火箭）与 sing-box 专项防泄漏设置
+
+### 1. Shadowrocket（iOS）
+在 iOS 端，Shadowrocket 默认已经针对防泄漏做了深度优化，但仍需手动核对以下三项设置：
+- 进入「设置 → DNS」，将「默认 DNS」保持为「系统」或国内加密 DoH（如 `https://dns.alidns.com/dns-query`），确保直连域名解析最快。
+- 进入「配置 → 选中当前配置文件 → 编辑配置 → 通用」，确认开启了 **Fake-IP**（或兼容模式），并且 `DNS 覆写` 未被错误清空。
+- 避免同时开启 iOS 的「iCloud 专用代理（Private Relay）」，该功能会与代理客户端的 DNS 分流规则产生冲突，导致 Safari 无法正常走分流。
+
+### 2. sing-box 客户端
+sing-box 对 DNS 规则的分流粒度更细，配置时需注意：
+- 在 `dns.servers` 中明确区分 `local`（如 `https://223.5.5.5/dns-query`，指定 `detour: direct`）与 `remote`（如 `https://1.1.1.1/dns-query`，指定 `detour: proxy`）。
+- 在 `dns.rules` 中将 `geosite:cn` 路由至 `local`，将 `outbound: any` 的节点域名本身也路由至 `local`（防止解析节点域名时形成回环），其余流量走 `remote` 并配合 `fakeip` 块使用。
+- 如果在软路由（OpenWrt / ImmortalWrt）上运行 sing-box 或 OpenClash，务必同时关闭路由器自带的「DNS 重定向」或「上游 DNS 劫持」插件，避免双层劫持引发解析死循环。此外，建议在局域网 DHCP 选项中将默认 DNS 指向软路由自身，并确保局域网内所有终端设备没有私自写死海外公共 DNS（如在 Windows 网卡属性中写死 `8.8.8.8`），否则会直接绕过软路由的分流 DNS 引擎，造成隐蔽的 DNS 泄漏与国内网站访问变慢。
+
+<Callout type="warning" title="切勿将 IPv6 盲目开启在不支持 IPv6 的节点上">
+  国内家庭宽带目前普遍已分配公网 IPv6 地址，但绝大多数海外代理节点仅支持 IPv4 出口。如果你在客户端中开启了 IPv6 DNS 解析，浏览器可能会绕过代理直接通过本地 IPv6 尝试连接海外网站，这不仅会导致严重的 **IPv6 DNS 泄漏**，还会让网页卡死数十秒。除非明确知道你的节点支持全栈 IPv6，否则务必在配置文件中保持 `ipv6: false`。
+</Callout>
+
+## 六、省心方案：选择内置防泄漏订阅模板的专线服务
+
+手动维护 `fake-ip-filter` 与 DoH 分流规则虽然能彻底解决问题，但每次更换订阅或客户端升级时，配置覆盖依然会带来额外维护成本。更高效的做法是直接选用**在订阅下发阶段就内置了完整 FakeIP 与防泄漏分流模板**的成熟专线服务，导入 Clash Verge Rev 或 Shadowrocket 后即可实现零泄漏开箱即用：
+
+<PickCard
+  slug="huanqiuti"
+  label="内置防泄漏订阅配置"
+  note="默认下发完整的 FakeIP 与分流 DNS 模板，导入 Clash Verge Rev 后零泄漏。"
+/>
+
+<CompareSnippet
+  slugs={['huanqiuti', 'qingfeng', 'yunjie']}
+  title="防泄漏与高纯净度专线方案对比"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [晚高峰断流、高丢包与油管 4K 卡顿排查清单](/docs/troubleshooting/peak-hour-packet-loss-fix)
+> 2. [终端 Git / NPM / Curl 不走代理报错解决：环境变量与 TUN 方案](/docs/troubleshooting/terminal-git-npm-proxy-fix)
+> 3. [TikTok 跨境运营与直播推流：原生双 ISP 住宅 IP 选型攻略](/docs/ai-streaming/tiktok-residential-isp-guide)
+> 4. [机场跑路前兆与流量倍率陷阱识别手册](/docs/buying-guide/avoid-scams-and-multipliers)
+> 5. [Shadowrocket 小火箭快速上手：订阅导入、按需连接与省电策略](/docs/mobile-clients/shadowrocket-quickstart)
+> 6. [神行加速深度评测（2027 实测）：IEPL 专线 + VLESS 架构与多场景体验解析](/docs/provider-reviews/shenxing-jiasu)
+{/* INTERLOCK_END */}
+
+## 七、常见问题解答（FAQ）
+
+### Q1: 开启 FakeIP 后，我在终端 `ping google.com` 显示的 IP 是 `198.18.0.x` 且延迟只有 1ms，这正常吗？
+完全正常，而且这恰恰证明你的 FakeIP 已经成功生效！`198.18.0.0/15` 是 RFC 2544 保留用于基准测试的私有地址段，Clash 用它来充当虚拟占位 IP。此时 `ping` 命令只是在测试本机到 Clash 虚拟网卡的响应速度（所以是 1ms），**不能代表真实的海外节点延迟**。要测试真实节点延迟，请使用客户端内置的「URL 延迟测试（HTTPing）」功能。
+
+### Q2: 为什么开启 FakeIP 后，微信 PC 版发不出图片、或者联机游戏大厅进不去？
+这是因为部分国内软件（如腾讯系客户端的 STUN 穿透、部分网游反作弊系统）会强校验真实的公网 IP，或者不兼容 `198.18.x.x` 虚拟地址。解决方法非常简单：将对应软件的域名加入到配置中的 `fake-ip-filter` 白名单列表里（例如本文第四节模板中已经包含的 `+.stun.*.*` 和 `localhost.ptlogin2.qq.com`），让它们跳过 FakeIP 直接获取真实 IP 即可。
+
+### Q3: 开启了 DoH（DNS over HTTPS）后，为什么感觉国内网站首次打开反而变慢了一点？
+请检查你是否把海外的 DoH（如 `https://dns.google/dns-query` 或 `https://cloudflare-dns.com/dns-query`）写进了默认的 `nameserver` 列表里。如果国内域名也被发往海外 DoH 解析，不仅往返耗时高，还会因为缺乏 EDNS Client Subnet 信息而被分配到海外 CDN 节点。正确的做法是 `nameserver` 仅放国内 DoH（阿里 `dns.alidns.com`、腾讯 `doh.pub`），而把海外 DoH 放在 `fallback` 中仅用于兜底海外域名。
+
+### Q4: 浏览器关闭了「安全 DNS」，会不会降低平时上网的安全性？
+不会。当你开启 Clash Verge Rev 或 Shadowrocket 的 `TUN + FakeIP + DoH` 后，你所有的 DNS 查询实际上是由代理客户端统一通过加密的 HTTPS（DoH）或代理加密隧道发出的，安全性反而比浏览器单独开启 DoH 更高（因为同时覆盖了系统内所有非浏览器应用，且不会破坏分流规则）。
+
+### Q5: 为什么我已经配好了防泄漏 DNS，访问 Claude 或 ChatGPT 依然提示风控？
+DNS 泄漏只是风控维度之一。如果 `browserleaks.com/dns` 已经确认零泄漏，但 AI 平台依然拦截，通常是由以下三个原因导致：第一，浏览器存在 **WebRTC IP 泄漏**（可安装 WebRTC Control 插件屏蔽）；第二，所选节点的出口 IP 被过度共享、信誉分过低（俗称「脏 IP」），需要更换原生/高纯净度住宅或企业专线节点；第三，账号登录时的时区、语言环境与节点地区频繁剧烈跳变，建议固定使用同一个低延迟地区的节点。
+
+### Q6: 为什么修改完 DNS 配置后，部分网页依然打开的是旧的污染 IP？
+因为操作系统和浏览器都有各自独立的多级 DNS 缓存机制，旧的错误解析记录在 TTL 过期前会一直驻留在内存中。每次调整完 Clash 或 Shadowrocket 的 DNS 配置后，务必按顺序执行三步清理：第一，在终端运行 `ipconfig /flushdns`（Windows）或刷新 mDNSResponder（macOS）；第二，在客户端「连接」面板点击关闭所有旧连接；第三，重启浏览器或开启无痕窗口重新测试。

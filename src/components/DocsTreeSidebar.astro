@@ -1,0 +1,168 @@
+---
+import { getCollection } from 'astro:content';
+import { DOCS_CATEGORIES, type CategoryId } from '../data/categories';
+
+export interface Props {
+  currentSlug?: string;
+  isMobile?: boolean;
+}
+
+const { currentSlug = '', isMobile = false } = Astro.props;
+
+// 自动读取 src/content/docs/ 下所有非草稿 MDX 文章
+const allDocs = await getCollection('docs', ({ data }) => !data.draft);
+
+// 按 category 分组并依据 order 升序排列
+const groupedDocs = DOCS_CATEGORIES.map((category) => {
+  const items = allDocs
+    .filter((doc) => doc.data.category === (category.id as CategoryId))
+    .sort((a, b) => a.data.order - b.data.order || a.id.localeCompare(b.id));
+
+  const hasActive = items.some((doc) => doc.id === currentSlug);
+
+  return {
+    ...category,
+    items,
+    hasActive,
+  };
+});
+
+const treeId = isMobile ? 'docs-tree-mobile' : 'docs-tree-desktop';
+---
+
+<nav id={treeId} class="px-3 py-5" aria-label="全站知识库目录树">
+  <div class="mb-3 flex items-center justify-between px-2">
+    <span class="text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
+      知识库目录
+    </span>
+    <span class="num-mono text-[11px] text-[#78716C]">
+      {allDocs.length} 篇
+    </span>
+  </div>
+
+  <div class="space-y-1.5">
+    {groupedDocs.map((group) => (
+      <section
+        class="docs-tree-group"
+        data-category-id={group.id}
+        data-default-open={group.hasActive || group.defaultOpen ? 'true' : 'false'}
+      >
+        <button
+          type="button"
+          class="docs-tree-toggle flex w-full items-start justify-between gap-2 rounded-md px-2 py-2 text-left text-[13px] font-semibold text-[#1C1917] transition hover:bg-[#E7E5E4]/50"
+          aria-expanded={group.hasActive || group.defaultOpen ? 'true' : 'false'}
+        >
+          <span class="flex items-start gap-1.5 leading-snug">
+            <span class="num-mono mt-0.5 text-[11px] font-medium text-[#EA580C]">
+              {group.code}.
+            </span>
+            <span>{group.title}</span>
+          </span>
+          <svg
+            class="docs-tree-chevron mt-0.5 h-3.5 w-3.5 shrink-0 text-[#78716C] transition-transform duration-150"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+          >
+            <path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7" />
+          </svg>
+        </button>
+
+        <ul class="docs-tree-list mt-0.5 space-y-0.5 border-l border-[#E7E5E4] ml-3.5 pl-2.5">
+          {group.items.length > 0 ? (
+            group.items.map((doc) => {
+              const isActive = doc.id === currentSlug;
+              return (
+                <li>
+                  <a
+                    href={`/docs/${doc.id}`}
+                    data-active-doc={isActive ? 'true' : undefined}
+                    class:list={[
+                      'relative block rounded-md px-2.5 py-1.5 text-[13px] leading-snug transition',
+                      isActive
+                        ? 'bg-[#FFF7ED] font-semibold text-[#EA580C] before:absolute before:-left-[11px] before:top-1 before:bottom-1 before:w-[2px] before:rounded-full before:bg-[#EA580C]'
+                        : 'text-[#57534E] hover:bg-[#E7E5E4]/45 hover:text-[#1C1917]',
+                    ]}
+                  >
+                    {doc.data.title}
+                  </a>
+                </li>
+              );
+            })
+          ) : (
+            <li class="px-2.5 py-1.5 text-xs text-[#78716C]">词条整理中...</li>
+          )}
+        </ul>
+      </section>
+    ))}
+  </div>
+</nav>
+
+<script is:inline define:vars={{ treeId }}>
+  (function () {
+    const root = document.getElementById(treeId);
+    if (!root) return;
+
+    const STORAGE_KEY = 'proxydocs_tree_state_v1';
+    let savedState = {};
+    try {
+      savedState = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
+    } catch {
+      savedState = {};
+    }
+
+    const groups = root.querySelectorAll('.docs-tree-group');
+
+    function applyState(group, isOpen) {
+      const btn = group.querySelector('.docs-tree-toggle');
+      const list = group.querySelector('.docs-tree-list');
+      const chevron = group.querySelector('.docs-tree-chevron');
+      if (!btn || !list || !chevron) return;
+
+      btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+      list.classList.toggle('hidden', !isOpen);
+      chevron.classList.toggle('rotate-90', isOpen);
+    }
+
+    groups.forEach((group) => {
+      const id = group.getAttribute('data-category-id');
+      const defaultOpen = group.getAttribute('data-default-open') === 'true';
+      const hasActiveLink = Boolean(group.querySelector('[data-active-doc="true"]'));
+
+      // 当前文章所在目录强制展开，其余尊重 localStorage 记忆
+      const initialOpen = hasActiveLink
+        ? true
+        : typeof savedState[id] === 'boolean'
+          ? savedState[id]
+          : defaultOpen;
+
+      applyState(group, initialOpen);
+
+      const btn = group.querySelector('.docs-tree-toggle');
+      btn?.addEventListener('click', () => {
+        const nextOpen = btn.getAttribute('aria-expanded') !== 'true';
+        applyState(group, nextOpen);
+        savedState[id] = nextOpen;
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(savedState));
+        } catch {}
+      });
+    });
+
+    // 页面加载时仅滚动左侧目录树容器本身，绝不影响主页面窗口滚动位置
+    const activeLink = root.querySelector('[data-active-doc="true"]');
+    if (activeLink) {
+      requestAnimationFrame(() => {
+        const container = root.closest('.docs-scroll, aside') || root.parentElement;
+        if (container && container.scrollHeight > container.clientHeight) {
+          const linkRect = activeLink.getBoundingClientRect();
+          const containerRect = container.getBoundingClientRect();
+          const targetScrollTop =
+            container.scrollTop + (linkRect.top - containerRect.top) - container.clientHeight / 2 + linkRect.height / 2;
+          container.scrollTop = Math.max(0, targetScrollTop);
+        }
+      });
+    }
+  })();
+</script>

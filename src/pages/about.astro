@@ -1,0 +1,85 @@
+---
+import '../styles/global.css';
+import DocsTopBar from '../components/DocsTopBar.astro';
+import DocsFooter from '../components/DocsFooter.astro';
+
+const canonicalUrl = new URL('/about', Astro.site ?? 'https://docs.example.com').toString();
+const siteOrigin = (Astro.site ?? new URL('https://docs.example.com')).origin;
+
+const aboutJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'AboutPage',
+  name: '实测方法论、编辑团队与利益披露 | ProxyDocs',
+  url: canonicalUrl,
+  mainEntity: {
+    '@type': 'Organization',
+    name: 'ProxyDocs 网络工程评测组',
+    url: siteOrigin,
+    description: '专注跨境网络传输架构、代理客户端实操与晚高峰链路实测的独立技术文档团队。',
+  },
+};
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>实测方法论、编辑团队与利益披露 - ProxyDocs 2027 节点与客户端技术百科实测库</title>
+    <meta
+      name="description"
+      content="深入了解ProxyDocs网络工程评测组的2027晚高峰三网实测方法论、IEPL/IPLC专线与VLESS/Trojan协议压测流程、ChatGPT/Claude及Netflix原生解锁核验标准，以及全站/go/推广链接的透明利益披露与独立编辑原则，确保每份评测数据客观可复现且持续更新。"
+    />
+    <link rel="canonical" href={canonicalUrl} />
+    <script type="application/ld+json" set:html={JSON.stringify(aboutJsonLd)} />
+  </head>
+
+  <body class="min-h-screen bg-[var(--color-canvas)] text-[var(--color-ink)] antialiased">
+    <DocsTopBar currentPath="/about" />
+
+    <main class="mx-auto max-w-3xl px-4 py-10 sm:px-6 lg:py-12">
+      <div class="mb-6 border-b border-[var(--color-border-warm)] pb-5">
+        <span class="rounded bg-[var(--color-emerald-soft)] px-2.5 py-1 text-xs font-semibold text-[var(--color-emerald-live)]">
+          E-E-A-T 透明披露与实测基准
+        </span>
+        <h1 class="mt-3 text-3xl font-bold tracking-tight text-[var(--color-ink)]">
+          实测方法论、编辑团队与利益披露
+        </h1>
+        <p class="mt-2 text-sm text-[var(--color-ink-secondary)]">
+          最后校准日期：<time class="num-mono font-medium">2026-12-08</time>
+        </p>
+      </div>
+
+      <div class="docs-prose">
+        <h2>一、我们是谁（编辑与测试团队）</h2>
+        <p>
+          <strong>ProxyDocs 网络工程评测组</strong>由长期从事跨境研发协作、Linux 网络运维与代理内核（Mihomo / sing-box / Xray）调优的工程师维护。本站所有客户端配置片段、排障命令与分流规则均在真实 Windows 11、macOS Apple Silicon、iOS 与 Android 真机环境中逐项验证后发布。
+        </p>
+
+        <h2>二、晚高峰实测方法论（20:00–23:30）</h2>
+        <p>
+          为了避免“白天测速满速、晚上卡成幻灯片”的虚假数据，本站收录的所有 15 家服务商延迟与速率指标均遵循统一的晚高峰压测流程：
+        </p>
+        <ul>
+          <li><strong>三网测试环境</strong>：分别在电信、联通、移动家庭千兆/500M 宽带环境下进行连续 7 天晚高峰（20:00–23:30）抽样。</li>
+          <li><strong>延迟与抖动</strong>：使用连续 TCPing 监测港/日/新/美主力节点的中位延迟与丢包率，甄别真 IEPL/IPLC 专线与贴牌公网中转。</li>
+          <li><strong>AI 与流媒体解锁</strong>：实测 ChatGPT Web/API、Claude Web/API、Netflix 非自制剧、Disney+ 与 TikTok 落地风控状态。</li>
+          <li><strong>单点数据维护</strong>：全站价格、流量配额与优惠码统一由 <code>src/data/providers.ts</code> 单点管理，避免历史旧文残留过期价格误导读者。</li>
+        </ul>
+
+        <h2>三、透明利益披露（Affiliate Disclosure）</h2>
+        <p>
+          本站完全免费向读者开放全部 45 篇深度教程与排障文档。当您通过本站的 <code>/go/...</code> 跳转链接访问并订阅合作服务商套餐时，我们可能会获得一定比例的推广返佣，这<strong>不会增加您的任何购买成本</strong>（相反，使用本站提供的专属优惠码通常可享受 6–8 折优惠）。
+        </p>
+        <p>
+          推广收益仅用于覆盖多地测试宽带、测试套餐自费采购及服务器维护成本，绝不影响我们对线路架构、晚高峰丢包与客户端兼容性的客观技术判断。
+        </p>
+      </div>
+    </main>
+
+    <DocsFooter />
+  </body>
+</html>

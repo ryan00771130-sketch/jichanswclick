@@ -1,0 +1,194 @@
+---
+title: 'v2rayN 7.x Windows 安装与 Xray/sing-box 双内核切换教程'
+description: 'Windows 轻量级客户端 v2rayN 完整上手指南，涵盖订阅导入、路由分流切换与 TUN 模式配置。'
+category: 'desktop-clients'
+order: 2
+updatedAt: '2026-12-08'
+readingTime: '12 分钟'
+clients: ['v2rayN', 'Windows']
+recommendedSlugs: ['dalaoyun', 'huanqiuti', 'mohe']
+schemaType: 'HowTo'
+keywords: ['v2rayN 教程', 'Xray 内核', 'Windows 代理', '绕过大陆']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import ClientDownloadCard from '../../../components/mdx/ClientDownloadCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+
+在 Windows 平台上，如果说 Clash Verge Rev 是功能最全面的现代客户端，那么 `v2rayN` 就是**最轻量、最稳定、对底层协议兼容性最强**的常青树。全新的 `v2rayN 7.x` 基于 .NET 8 重构，内存占用通常控制在 30MB–60MB 之间，最核心的进化在于原生支持 **`Xray-core` 与 `sing-box` 双内核无缝协同**——既能发挥 Xray 对 VLESS Reality 的极致性能，又能通过 sing-box 完美驱动 Hysteria2、TUIC 与 WireGuard 节点。
+
+本教程将手把手带你完成 v2rayN 7.x 的环境部署、双内核分配策略、智能路由分流（绕过大陆）、TUN 全局接管以及常见报错排查。
+
+<PickCard
+  slug="dalaoyun"
+  label="v2rayN 实测高兼容方案"
+  note="同时提供 Shadowsocks / Trojan / Hysteria2 通用订阅，Windows 端 v2rayN 导入零报错。"
+/>
+
+<ClientDownloadCard client="v2rayn" />
+
+## 一、下载完整依赖包与目录规范
+
+v2rayN 在 GitHub Releases 中提供多个压缩包，新手最常犯的错误是下载了不含内核的精简包（`v2rayN-windows-64.zip`），导致启动后无法连接任何节点。
+
+| 下载包名称 | 包含内容 | 推荐人群 |
+| :--- | :--- | :--- |
+| `v2rayN-windows-64-With-Core.zip` | 主程序 + Xray + sing-box + GeoIP/GeoSite 规则库 | **强烈推荐（95% 用户首选）**，解压即用 |
+| `v2rayN-windows-64-SelfContained.zip` | 仅主程序 + .NET 8 运行时（无内核） | 仅适合手动管理内核的高级用户 |
+| `v2rayN-windows-64.zip` | 仅主程序（需本机已装 .NET 8 Desktop Runtime） | 已有旧版目录、仅覆盖升级主程序时使用 |
+
+<Callout type="warning" title="解压路径与权限避坑指南">
+  1. **严禁解压到包含中文或空格的路径**（如 `C:\Users\张三\桌面\代理\`），否则 `sing-box` 内核拉起 TUN 时极易报错。推荐解压至 `D:\Tools\v2rayN\`。
+  2. **不要直接放进 `C:\Program Files\`**，该目录受 Windows UAC 写保护，会导致订阅更新与配置文件保存失败。
+  3. 首次运行 `v2rayN.exe` 若提示缺少 `.NET Desktop Runtime 8.0`，按弹窗指引前往微软官网安装 `x64` 运行时即可。
+</Callout>
+
+## 二、导入通用订阅与节点批量测速
+
+v2rayN 支持标准 Base64 通用订阅、单节点分享链接（`vless://`、`trojan://`、`ss://`、`hy2://`）以及剪贴板一键导入。
+
+<StepList title="v2rayN 7.x 快速上手 5 步曲">
+  1. **复制通用订阅链接**：在服务商后台点击「复制通用订阅 / V2Ray 订阅」（注意：v2rayN 默认导入通用订阅，而非 Clash YAML 链接）。
+  2. **新建订阅分组**：打开 v2rayN，点击顶部菜单 **订阅分组 → 订阅分组设置 → 添加**。填写一个好记的「备注」，将链接粘贴到 **可选地址 (Url)** 中，点击确定。
+  3. **拉取节点列表**：返回主界面，点击顶部 **订阅分组 → 更新全部订阅（不通过代理）**。如果当前网络无法直连订阅域名，可先开启临时节点再选择「通过代理更新」。
+  4. **真连接测速**：按 `Ctrl + A` 全选节点，右键选择 **测试服务器真连接延迟**（或按快捷键 `Ctrl + R`）。真连接测速会实际建立 TLS 握手并请求 `204` 页面，比单纯的 TCPing 更能反映真实可用性。
+  5. **激活节点与系统代理**：双击延迟最低的绿色节点（或选中后按回车键设为活动服务器）。在窗口底部状态栏，将系统代理切换为 **自动配置系统代理**，路由选择 **V4-绕过大陆**。
+</StepList>
+
+## 三、Xray 与 sing-box 双内核智能切换配置
+
+v2rayN 7.x 的精髓在于**按协议自动调度最合适的内核**。例如：`Xray-core` 对 VLESS Reality 和 XTLS-Vision 的吞吐表现最好，而 `sing-box` 原生支持 Hysteria2、TUIC v5 和 TUN 模式。
+
+进入顶部菜单 **设置 → 参数设置 → 核心类型设置**，推荐按以下矩阵进行分配：
+
+| 协议类型 | 推荐指定内核 | 原因说明 |
+| :--- | :--- | :--- |
+| **VLESS / VMess** | `Xray` | 原生支持 XTLS-Vision 流控与 Reality 指纹伪装，稳定性最高 |
+| **Shadowsocks** | `Xray` 或 `sing_box` | 两者均完美支持 `2022-blake3-aes-128-gcm` 等现代加密方式 |
+| **Trojan** | `Xray` | 握手延迟低，与主流机场后端兼容性极佳 |
+| **Hysteria2 / TUIC** | **`sing_box`（必选）** | Xray 不原生支持 Hysteria2，必须指定 `sing_box` 才能正常测速与连接 |
+| **WireGuard** | **`sing_box`（必选）** | 原生用户态 WireGuard 协议栈支持 |
+
+<Callout type="tip" title="遇到 Hysteria2 节点测速全部显示 -1？">
+  99% 是因为核心类型未切换到 `sing_box`，或 `bin\sing_box` 目录下缺少 `sing-box.exe`。在顶部菜单点击 **检查更新 → 检查更新 sing-box** 即可自动补全最新内核。
+</Callout>
+
+## 四、路由分流规则与自定义 AI / 开发者分流
+
+底部状态栏的路由默认提供 `V4-全局`、`V4-绕过大陆` 和 `V4-黑名单` 三种模式。日常强烈建议使用 **`V4-绕过大陆`**（国内网站与 IP 直连，海外流量走代理）。
+
+如果你希望精细控制某些特定域名（例如：强制让 Claude / OpenAI 走代理、屏蔽广告域名、或让公司内网域名强制直连），可以进入 **设置 → 路由设置**，双击 `V4-绕过大陆` 进入规则编辑器，在最上方添加自定义规则：
+
+```json
+[
+  {
+    "id": "custom-ai-proxy",
+    "outboundTag": "proxy",
+    "domain": [
+      "domain:openai.com",
+      "domain:chatgpt.com",
+      "domain:anthropic.com",
+      "domain:claude.ai",
+      "domain:github.com",
+      "domain:githubusercontent.com"
+    ],
+    "enabled": true
+  },
+  {
+    "id": "custom-corp-direct",
+    "outboundTag": "direct",
+    "domain": [
+      "domain:corp.internal",
+      "domain:gitlab.company.com"
+    ],
+    "ip": [
+      "10.0.0.0/8",
+      "172.16.0.0/12",
+      "192.168.0.0/16"
+    ],
+    "enabled": true
+  }
+]
+```
+
+修改完成后，务必在路由设置中将「域名策略 (domainStrategy)」保持为 **`IPIfNonMatch`**（先匹配域名规则，未命中时再解析 IP 匹配 GeoIP 规则），这能最大限度兼顾分流精准度与解析速度。同时建议每月点击一次 **检查更新 → 检查更新 Geo 文件**，保持国内 IP 段与域名库为最新状态。
+
+## 五、开启 TUN 模式接管终端、游戏与全局流量
+
+当你需要让 PowerShell、WSL2、Git、Docker、Steam、Discord 语音或不支持系统代理的桌面软件走代理时，仅仅开启「自动配置系统代理」是不够的——这些底层工具默认不会读取 Windows 的 IE/系统代理注册表项，必须开启 v2rayN 内置的 **TUN 模式**（底层由 `sing-box` 虚拟网卡驱动，直接在操作系统三层网络栈拦截并分流所有 TCP 与 UDP 流量）。
+
+<StepList title="v2rayN 开启 TUN 模式标准流程">
+  1. **以管理员身份运行**：右键点击 `v2rayN.exe` → **以管理员身份运行**（也可在「设置 → 参数设置 → v2rayN 设置」中勾选「以管理员身份启动」与「开机自启」，避免每次重启电脑都要手动提权）。
+  2. **检查 TUN 参数**：进入 **设置 → 参数设置 → Tun 模式设置**，确认堆栈为 `mixed` 或 `system`（Windows 11 推荐 `mixed`，TCP 走系统内核态高吞吐，UDP 走用户态高兼容；老旧 Win10 若遇网卡兼容问题可切换为 `gvisor`），并勾选「严格路由 (Strict Route)」。
+  3. **核对 MTU 与防泄漏选项**：保持默认 `MTU = 9000` 以提升大文件传输效率；确认开启「启用 FakeDNS」（或「嗅探流量」），确保 TUN 接管的所有域名请求都能精准命中 `V4-绕过大陆` 路由规则，不会因为本地 DNS 污染导致海外站点解析失败。
+  4. **一键开启并关闭系统代理**：回到主界面底部状态栏，直接勾选 **启用 Tun** 开关。此时建议将左下角的系统代理切换为「清除系统代理」，由 TUN 虚拟网卡单一路径接管全系统流量，避免浏览器同时走系统代理与 TUN 产生重复封装开销。
+</StepList>
+
+<Callout type="info" title="WSL2 与 Docker Desktop 开发者专属提示">
+  Windows 11 23H2 及以上版本的 WSL2 用户，在开启 v2rayN TUN 模式的同时，强烈建议在 `%USERPROFILE%\.wslconfig` 文件中添加以下两行配置：
+  `networkingMode=mirrored` 与 `autoProxy=true`。
+  保存后在 PowerShell 执行 `wsl --shutdown` 重启子系统，即可让 Ubuntu / Debian 子系统与 Docker 容器零配置共享宿主机的代理网络，彻底告别繁琐的手动配置宿主机网关 IP。
+</Callout>
+
+### 进阶技巧：多节点排序、批量去重与分应用直连
+
+当你导入了多个机场订阅、节点总数超过 100 个时，善用 v2rayN 7.x 的内置管理功能可以大幅提升日常切换效率：
+- **按真实延迟自动排序**：全选节点执行 `Ctrl + R` 真连接测速后，直接点击列表表头的「测试结果 (ms)」列，即可将所有可用节点按延迟从低到高排列，超时节点（`-1`）会自动沉底，一眼就能挑出当前晚高峰最快的专线入口。
+- **清理失效与重复节点**：右键节点列表选择 **移除重复服务器** 或 **移除无效服务器**，保持订阅分组清爽整洁。
+- **避免杀毒软件与防火墙干扰**：如果你发现开启 TUN 模式后本地局域网共享（如 Samba 共享文件夹、局域网打印机）无法访问，请在「设置 → 路由设置」的直连规则中确认已包含 `192.168.0.0/16`、`10.0.0.0/8` 与 `172.16.0.0/12` 私有网段，这样就能在享受全系统代理的同时完美保留局域网互访能力。
+
+## 六、多方案对照与节点选型建议
+
+v2rayN 支持所有主流代理协议，但不同服务商对通用订阅与 Hysteria2/VLESS 协议的适配程度差异较大。以下三家均经过 v2rayN 7.x 实测，支持通用订阅直接导入：
+
+<CompareSnippet
+  slugs={['dalaoyun', 'huanqiuti', 'mohe']}
+  title="v2rayN Windows 端高兼容节点方案对比"
+/>
+
+<PickCard
+  slug="huanqiuti"
+  label="低延迟专线进阶选择"
+  note="深港/沪日 IEPL 专线架构，晚高峰不丢包，配合 v2rayN 的 Xray 内核表现极稳。"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [macOS Stash 配置教程：增强模式、规则覆写与 Apple Silicon 省电优化](/docs/desktop-clients/stash-macos-guide)
+> 2. [sing-box 桌面端与命令行实战：下一代通用代理平台配置模板](/docs/desktop-clients/sing-box-desktop-guide)
+> 3. [Android 端 FlClash / Clash Meta 完整配置与后台保活指南](/docs/mobile-clients/android-flclash-guide)
+> 4. [链式代理（前置专线 + 住宅家宽落地）原理与配置指南](/docs/protocols-lines/chained-proxy-residential-ip)
+> 5. [云界线深度评测（2027 实测）：IEPL 专线稳定性与四档一次性不限时包解析](/docs/provider-reviews/yunjiexian)
+> 6. [订阅拉取失败 / TLS 握手超时排查手册（Clash & 小火箭通用）](/docs/troubleshooting/subscription-fetch-failed)
+{/* INTERLOCK_END */}
+
+## 七、常见问题与深度排错 (FAQ)
+
+| 常见故障现象 | 核心排查方向 | 快速解决动作 |
+| :--- | :--- | :--- |
+| **真连接测速全部显示 `-1`** | 系统时间偏差、内核缺失或订阅失效 | 同步 Windows 系统时间；检查 `bin` 目录内核是否被杀毒软件误删 |
+| **开启系统代理后浏览器提示 `ERR_PROXY_CONNECTION_FAILED`** | 端口冲突或主程序未启动内核 | 查看底部日志窗口是否报错；在参数设置中将本地 SOCKS 端口（默认 `10808`）换为其他端口 |
+| **开启 TUN 模式后蓝屏或断网** | 与其他 VPN/加速器虚拟网卡冲突 | 关闭 UU 加速器、雷神加速器或公司 VPN，并在 TUN 设置中切换堆栈为 `gvisor` |
+| **访问国内网站速度明显变慢** | 路由模式误选为 `V4-全局` | 将底部路由切回 `V4-绕过大陆`，并更新最新的 GeoIP/GeoSite 文件 |
+
+### Q1: v2rayN 7.x 相比 6.x 有哪些值得升级的变化？
+7.x 版本全面迁移至跨平台 UI 框架（Avalonia / .NET 8），界面在高分屏（2K/4K）下不再模糊，原生深度整合了 `sing-box` 1.10+ 的最新配置语法，对 Hysteria2、TUIC、TUN 模式以及多协议混排订阅的支持比 6.x 稳定得多，强烈建议老用户直接迁移。
+
+### Q2: 为什么 Windows Defender 偶尔会报毒并删除 `xray.exe` 或 `sing-box.exe`？
+这是典型的安全软件误报（部分代理内核采用 Go 语言编译且包含网络底层监听模块）。解决办法是将整个 `v2rayN` 解压目录添加到「Windows 安全中心 → 病毒和威胁防护 → 排除项」中，然后重新解压恢复内核文件。
+
+### Q3: 如何在不开启 TUN 模式的情况下，让 Git 和命令行走 v2rayN？
+v2rayN 开启本地监听后，默认 HTTP 代理端口为 `10809`（SOCKS5 为 `10808`，具体以软件底部状态栏显示为准）。在 PowerShell 中执行以下命令即可临时代理当前终端：
+`$env:HTTP_PROXY="http://127.0.0.1:10809"; $env:HTTPS_PROXY="http://127.0.0.1:10809"`
+
+### Q4: 节点列表里有很多个地区，v2rayN 支持像 Clash 一样自动测速切换吗？
+支持。在 v2rayN 7.x 中，你可以选中多个节点右键选择 **创建负载均衡 / 故障转移配置**，或者使用 **多服务器组合** 功能，底层由 Xray/sing-box 自动按延迟或健康检查结果切换可用节点。
+
+### Q5: 怎么验证我的代理有没有发生 DNS 泄漏？
+开启 v2rayN 后，在设置中确认「启用 FakeDNS」（TUN 模式下）或远程 DNS 解析已开启，然后打开浏览器访问 `ipleak.net` 或 `browserleaks.com/dns`。如果检测结果中仅显示代理节点所在国家/地区的 DNS 服务器，说明分流与隐私保护配置完全正常。如果页面中仍然出现了国内电信、联通或移动的本地 DNS 地址，建议进入「设置 → DNS 设置」将远程 DNS 切换为加密的 DoH 地址（如 `https://1.1.1.1/dns-query`），并在浏览器设置中关闭自带的安全 DNS 覆盖功能。
+
+### Q6: v2rayN 如何实现开机静默启动并自动最小化到系统托盘？
+进入顶部菜单 **设置 → 参数设置 → v2rayN 设置**，依次勾选「开机启动」、「启动后隐藏窗口」以及「以管理员身份启动」（如果你日常依赖 TUN 模式）。配置完成后，每次重启 Windows 电脑，v2rayN 都会在后台静默拉起上次选中的专线节点与分流规则，右下角任务栏托盘图标变为蓝色或红色（代表已接管代理）即可直接开始工作，完全不需要每天手动点开软件。

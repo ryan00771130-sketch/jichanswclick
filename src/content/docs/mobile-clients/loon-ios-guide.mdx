@@ -1,0 +1,177 @@
+---
+title: 'Loon iOS 客户端上手教程：插件生态与自动化节点优选'
+description: '详解 iOS 端 Loon 客户端的订阅导入、插件库一键安装及按需测速切换策略。'
+category: 'mobile-clients'
+order: 3
+updatedAt: '2026-12-08'
+readingTime: '12 分钟'
+clients: ['Loon', 'iOS']
+recommendedSlugs: ['yunjie', 'huojianyun', 'fengniao']
+schemaType: 'HowTo'
+keywords: ['Loon 教程', 'iOS 代理', 'Loon 插件', '节点优选']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import ClientDownloadCard from '../../../components/mdx/ClientDownloadCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+
+`Loon` 是近年来在 iOS 平台迅速崛起的现代网络代理与抓包工具。它巧妙地站在了 Shadowrocket 的「轻便易用」与 Quantumult X / Surge 的「高可玩性」之间——通过**原生模块化插件（`.plugin`）**体系，把原本需要手动折腾的分流规则、MitM 重写、去广告脚本和流媒体解锁检测打包成「一键安装、开关即用」的独立组件。
+
+如果你既想要强大的自动化节点择优与去广告能力，又不愿意花大量时间去维护冗长的手写配置文件，Loon 几乎是目前 iOS 端综合体验最均衡的选择。
+
+<ClientDownloadCard client="loon" />
+
+## 一、快速初始化：订阅导入与策略组绑定
+
+Loon 原生支持解析标准 Loon 订阅、Clash 订阅以及通用节点链接。初次配置时，推荐通过图形界面完成订阅添加与策略组绑定，无需手动编辑文本。
+
+<StepList title="Loon 5 步快速上手配置">
+  1. **导入节点订阅**：打开 Loon，点击底部「配置」标签页，进入 **节点订阅**，点击右上角 `+` 号，填入订阅名称并粘贴服务商提供的订阅链接，开启「自动更新」后保存。
+  2. **配置自动测速策略组**：回到「配置 → 策略组」，新建或编辑主力代理组，将类型设为 **`url-test`（自动测速）** 或 **`select`（手动选择）**，并在「包含订阅」中勾选刚刚添加的节点订阅。
+  3. **导入远程分流规则**：进入「配置 → 分流 → 远程规则」，添加主流分流列表（如 AI 服务、国际流媒体、国内直连等），并分别绑定到对应的策略组。
+  4. **切换至自动分流模式**：返回底部「仪表盘」，确认顶部的运行模式为 **自动分流**，避免国内 App 流量误走代理。
+  5. **开启连接并测速**：点击右上角连接开关，在策略组界面点击测速按钮，确认各地区专线均返回低延迟绿色数值即可正常使用。
+</StepList>
+
+<Callout type="info" title="Loon 的「按节点名称过滤」非常高效">
+  在 Loon 的策略组编辑页中，可以直接为同一个订阅设置「节点过滤关键词（Filter）」，例如填入 `香港|HK|IEPL` 即可自动筛选出所有香港专线节点。后续服务商增删节点时，策略组会自动同步，无需重新勾选。
+</Callout>
+
+## 二、插件生态（`.plugin`）一键安装与管理实战
+
+Loon 最大的护城河在于其 `.plugin` 插件体系。一个 `.plugin` 文件可以把「分流规则 + 重写规则 + MitM 域名 + 定时脚本 + 可视化开关参数」全部封装在一起。安装后，你在 Loon 的「插件」列表中就能像开关系统设置一样单独启停某个功能，彻底告别删规则删不干净的烦恼。
+
+### 1. 一键安装插件的标准流程
+
+在 Safari 浏览器中打开社区插件库页面，点击目标插件的「一键导入 Loon」按钮，系统会自动拉起 Loon 并弹出预览窗口。你可以清晰地看到该插件包含哪些分流规则、是否需要开启 MitM 以及会拦截哪些域名，确认无误后点击「保存」即可生效。
+
+### 2. 自定义 `.plugin` 插件结构示例
+
+如果你有自己的专属分流或开发调试需求，也可以直接编写一个极简的本地 `.plugin` 文件导入 Loon：
+
+```ini
+#!name = AI 与开发工具专线增强
+#!desc = 将主流 AI 平台与代码托管域名精准分流至低延迟专线，并跳过局域网干扰
+#!author = Custom
+#!homepage = https://example.com
+#!system = iOS
+
+[Rule]
+# 主流 AI 平台强制走指定策略组
+DOMAIN-SUFFIX, openai.com, AI 专线
+DOMAIN-SUFFIX, chatgpt.com, AI 专线
+DOMAIN-SUFFIX, anthropic.com, AI 专线
+DOMAIN-SUFFIX, claude.ai, AI 专线
+DOMAIN-SUFFIX, perplexity.ai, AI 专线
+
+# 开发者常用依赖源与代码库
+DOMAIN-SUFFIX, github.com, 节点选择
+DOMAIN-SUFFIX, githubusercontent.com, 节点选择
+DOMAIN-SUFFIX, npmjs.org, 节点选择
+
+[MITM]
+# 仅在确实需要脚本重写时填写具体域名，纯分流插件无需启用 MITM
+hostname =
+```
+
+<Callout type="warning" title="插件并非越多越好，谨防规则冲突与内存溢出">
+  部分新手喜欢一口气安装几十个去广告与增强插件。请记住：iOS 给代理扩展分配的内存上限非常严格，同时启用过多包含庞大正则匹配的插件会导致内存逼近红线，引发后台频繁闪退断网。建议只保留 5~10 个高频刚需插件。
+</Callout>
+
+## 三、自动化节点优选：`url-test` 与 `fallback` 策略深度配置
+
+在移动网络环境下，单一节点难免会遇到临时波动。Loon 提供了多种智能策略组类型，合理搭配可以让你在地铁、电梯和晚高峰时段几乎感知不到切换过程：
+
+1. **`url-test`（延迟优先自动测速）**：按设定间隔自动测试组内所有节点的真实 HTTP 延迟，自动切换到延迟最低的节点。适合日常浏览、刷视频和 AI 对话。
+2. **`fallback`（故障转移组）**：始终优先使用排在第一位的「主力专线节点」，只有当主力节点连续测速超时不可用时，才自动无缝切到第二顺位的备用节点。**极度适合对出口 IP 稳定性要求极高的场景（如登录海外网银、Claude/ChatGPT 防风控、SSH 长连接）**。
+3. **`ssid`（按网络环境自动切换）**：可以根据当前连接的 Wi-Fi 名称（SSID）或蜂窝数据状态自动切换策略。例如在家里已部署软路由的 Wi-Fi 下自动走 `DIRECT`，切到 5G 蜂窝或公司 Wi-Fi 时自动走 `节点选择`。
+
+### 策略组核心配置片段参考
+
+```ini
+[Proxy Group]
+# 1. 日常高速自动优选（容差 60ms，避免频繁抖动切换）
+节点选择 = url-test, 订阅A, url = http://www.gstatic.com/generate_204, interval = 600, tolerance = 60
+
+# 2. AI 专属故障转移组（固定优先走纯净美/日专线，不通才切备用）
+AI 专线 = fallback, 美国纯净专线01, 日本纯净专线02, 新加坡节点03, url = http://www.gstatic.com/generate_204, interval = 300
+
+# 3. 场景化 SSID 自动策略（回家直连，出门代理）
+智能环境 = ssid, default = 节点选择, cellular = 节点选择, "Home_WiFi_5G" = DIRECT
+```
+
+## 四、DNS 解析优化与 MitM 证书配置要点
+
+Loon 在「配置 → 通用 → DNS」中支持原生 DoH（DNS over HTTPS）与 DoT（DNS over TLS）。为了避免在蜂窝与 Wi-Fi 之间切换时出现域名解析卡死，建议将国内 DNS 设为 `https://223.5.5.5/dns-query` 与 `https://1.12.12.12/dns-query`，并保持 **开启 IPv6** 处于关闭状态（除非你的订阅节点明确提供完整的双栈 IPv6 出口）。
+
+如果安装了需要去广告的 `.plugin` 插件，则需进入「配置 → MitM」，开启 MitM 开关并生成/安装 CA 证书，随后在 iOS 系统「设置 → 通用 → 关于本机 → 证书信任设置」中勾选完全信任。对于纯分流用户，保持 MitM 关闭可以进一步降低手机发热与耗电。
+
+### 借助仪表盘与节点详情排查流媒体与 AI 连通性
+
+Loon 的「仪表盘」不仅能实时查看当前上下行速率、已用流量和内存占用，还内置了非常实用的**实时请求流监控**。当你发现某个流媒体 App 提示「所在地区不可用」或 AI 客户端加载缓慢时，可以点开实时请求列表，直接观察该应用发出的核心 API 域名究竟命中了哪一条分流规则以及最终走了哪个落地节点。
+
+如果发现原本应该走「AI 专线」的域名意外落入了 `FINAL` 兜底规则，无需修改远程大规则库，只需在「配置 → 分流 → 本地规则」中新增一条高优先级的 `DOMAIN-SUFFIX` 规则即可立刻覆盖生效。此外，Loon 支持在策略组中直接触发单个节点的解锁检测插件，让你在切换节点前就能直观确认当前线路是否支持原生流媒体与主流大模型访问，省去了反复切回浏览器手动测试的麻烦。
+
+## 五、Loon 续航与稳定重连参数对照表
+
+针对 iPhone 日常 24 小时挂机场景，以下参数组合在实测中能取得最佳的「省电 + 不断流」平衡：
+
+| 配置项 | 推荐设定 | 避坑设定 | 优化原理与实际收益 |
+| :--- | :--- | :--- | :--- |
+| 测速间隔 (`interval`) | `600` 秒以上 | `60` ~ `120` 秒 | 避免后台高频唤醒射频模块，显著延长亮屏与待机续航 |
+| 测速容差 (`tolerance`) | `50` ~ `80` ms | `0` ms | 消除微小延迟波动导致的节点反复横跳，保护长连接 |
+| 节点切换方式 | `fallback`（AI/办公）+ `url-test`（日常） | 全部使用无容差 `url-test` | 兼顾日常极速与 AI 账号防风控的 IP 稳定性 |
+| 跳过代理 (`skip-proxy`) | 保留默认局域网与 Apple 段 | 清空或全量接管 | 确保 AirDrop、HomeKit 与局域网投屏正常工作 |
+| 仪表盘请求记录 | 仅排障时开启，日常精简 | 长期全量抓取请求体 | 防止 `NetworkExtension` 内存突破 50MB 触发系统强杀 |
+| 按需连接（On Demand） | 开启（并在系统设置中锁定） | 关闭 | 锁屏唤醒或 5G/Wi-Fi 切换时 1 秒内自动重建隧道 |
+
+## 六、Loon 专线适配与方案横向对比
+
+Loon 的 `fallback` 故障转移与 `url-test` 自动择优机制，在搭配端到端 IPLC/IEPL 专线时能发挥出极高的响应速度与稳定性。
+
+<PickCard
+  slug="yunjie"
+  label="Loon 稳定专线推荐"
+  note="原生兼容 Loon 订阅格式，端到端 IPLC 内网低延迟，配合 Loon 自动择优体验极佳。"
+/>
+
+<CompareSnippet
+  slugs={['yunjie', 'huojianyun', 'fengniao']}
+  title="Loon iOS 适配专线方案综合对比"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [Android 端 FlClash / Clash Meta 完整配置与后台保活指南](/docs/mobile-clients/android-flclash-guide)
+> 2. [移动端锁屏断连与 Wi-Fi/5G 切换卡死终极排查](/docs/mobile-clients/mobile-reconnect-optimization)
+> 3. [链式代理（前置专线 + 住宅家宽落地）原理与配置指南](/docs/protocols-lines/chained-proxy-residential-ip)
+> 4. [云界线深度评测（2027 实测）：IEPL 专线稳定性与四档一次性不限时包解析](/docs/provider-reviews/yunjiexian)
+> 5. [隐形人深度评测（2027 实测）：云端多路智能优化与全链路专线稳定性实测](/docs/provider-reviews/yinxingren)
+> 6. [Gemini / Cursor / GitHub Copilot AI 编程工具网络配置指南](/docs/ai-streaming/cursor-gemini-ide-proxy-guide)
+{/* INTERLOCK_END */}
+
+## 七、常见问题解答（FAQ）
+
+### Q1: Loon 和 Shadowrocket、Quantumult X 相比，最适合哪类用户？
+如果你追求极简、开箱即用且不折腾去广告，选 Shadowrocket；如果你习惯手写复杂配置文件、喜欢深度研究重写脚本，选 Quantumult X；如果你希望通过「插件化」一键实现去广告、流媒体分流与智能节点优选，同时拥有现代化的 UI 与清晰的策略组逻辑，Loon 是最平衡的选择。
+
+### Q2: 为什么安装了去广告插件后，App 里的广告依然存在？
+请按顺序排查三点：第一，确认该插件在 Loon「插件」列表中的总开关已打开；第二，确认「配置 → MitM」总开关已开启，且 CA 证书已在 iOS 系统「证书信任设置」中勾选完全信任；第三，彻底杀掉目标 App 后台进程（部分 App 会缓存上次启动时加载的开屏广告图片）后再重新打开。
+
+### Q3: 开启 Loon 后，为什么部分海外网站打开很慢，要转圈好几秒才出画面？
+大概率是 IPv6 回落超时或 DNS 污染导致。请进入 Loon「配置 → 通用」，关闭 **IPv6** 开关，并将 DNS 替换为国内加密 DoH（如 `https://223.5.5.5/dns-query`），同时确保分流规则中 `FINAL` 兜底策略指向你的代理策略组而非 `DIRECT`。
+
+### Q4: 如何在 Loon 中实现「连上家里 Wi-Fi 自动直连，出门用 5G 自动走代理」？
+在「配置 → 策略组」中新建一个 **`ssid`** 类型的策略组，将「默认策略」和「蜂窝数据」设为你的主力代理组（如 `节点选择`），然后在「指定 Wi-Fi」中添加你家里的 Wi-Fi 名称（区分大小写）并将策略设为 `DIRECT`。最后将远程分流规则绑定到这个 `ssid` 策略组即可。
+
+### Q5: Loon 订阅更新失败，提示「网络超时」或「解析错误」怎么处理？
+首先尝试在开启代理的状态下点击订阅更新（部分服务商的订阅域名在直连环境下可能被阻断）；如果依然失败，请检查订阅链接是否已过期，或在订阅编辑页中确认是否需要开启「通过代理更新」选项。
+
+### Q6: 为什么在 Loon 中同时启用了多个地区的 `url-test` 策略组后，手机耗电略有增加？
+每个独立的 `url-test` 策略组都会按设定的 `interval` 周期向组内所有节点发起一次 HTTP 测速请求。如果你建了十几个自动测速组且间隔都设为 300 秒，后台就会频繁唤醒网络射频。优化方法很简单：只对最常用的 2~3 个主力地区组保留 `url-test` 并将间隔设为 `600`~`1200` 秒，其余低频地区全部改为 `select` 手动选择组即可。
+
+### Q7: Loon 支持通过 Apple Watch 或桌面小组件快速开关吗？
+支持。Loon 原生提供了多尺寸的 iOS 桌面小组件与锁屏小组件，你可以直接在主屏幕实时查看当前网速、所选策略组以及运行模式，并配合 iOS「快捷指令」实现连接车载蓝牙自动切换直连、离开家门自动开启代理等全自动化场景。

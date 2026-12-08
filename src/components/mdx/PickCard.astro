@@ -1,0 +1,90 @@
+---
+import { getProviderBySlug } from '../../data/providers';
+
+interface Props {
+  slug: string;
+  label?: string;
+  note?: string;
+}
+
+const { slug, label = '实测推荐方案', note } = Astro.props;
+const provider = getProviderBySlug(slug);
+
+if (!provider) {
+  throw new Error(`[PickCard] 未在 providers.ts 中找到 slug="${slug}" 的服务商`);
+}
+---
+
+<aside
+  class="not-prose my-6 rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-surface)] p-4 sm:p-5 transition-colors hover:border-[var(--color-border-strong)]"
+>
+  <div class="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+    <!-- 左侧：品牌与核心参数 -->
+    <div class="min-w-0 flex-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="rounded bg-[var(--color-accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--color-accent)]">
+          {label}
+        </span>
+        <span class="inline-flex items-center gap-1 rounded-full bg-[var(--color-emerald-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-emerald-live)]">
+          <span class="h-1.5 w-1.5 rounded-full bg-[var(--color-emerald-live)]" />
+          {provider.statusLabel}
+        </span>
+      </div>
+
+      <div class="mt-2 flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+        <h3 class="text-base font-bold text-[var(--color-ink)]">{provider.name}</h3>
+        <span class="text-xs font-medium text-[var(--color-ink-secondary)]">
+          {provider.lineType} · {provider.protocols.slice(0, 2).join(' / ')}
+        </span>
+      </div>
+
+      <p class="mt-1 text-[13px] leading-relaxed text-[var(--color-ink-secondary)]">
+        {note ?? provider.tagline}
+      </p>
+
+      <!-- 核心数值参数行（等宽对齐） -->
+      <div class="num-mono mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[var(--color-ink-muted)]">
+        <span>
+          月付 <strong class="text-[var(--color-ink)]">¥{provider.entryPlan.monthlyPrice}</strong> 起
+        </span>
+        <span>
+          年付月均 <strong class="text-[var(--color-ink)]">¥{provider.entryPlan.yearlyMonthlyAvg}</strong>
+        </span>
+        <span>配额 <strong class="text-[var(--color-ink)]">{provider.entryPlan.quota}</strong></span>
+        <span>
+          晚高峰 <strong class="text-[var(--color-emerald-live)]">{provider.peakLatencyMs}ms</strong>
+        </span>
+      </div>
+    </div>
+
+    <!-- 右侧：优惠码一键复制 + 官网直达按钮 -->
+    <div class="flex shrink-0 flex-row sm:flex-col items-stretch gap-2 sm:w-40">
+      <a
+        href={`/go/${provider.slug}`}
+        target="_blank"
+        rel="noopener noreferrer nofollow"
+        class="inline-flex flex-1 items-center justify-center gap-1 rounded-lg bg-[var(--color-accent)] px-3.5 py-2 text-xs font-semibold !text-white !no-underline transition-colors hover:bg-[var(--color-accent-hover)]"
+      >
+        <span>前往官网</span>
+        <span aria-hidden="true">→</span>
+      </a>
+
+      {
+        provider.couponCode ? (
+          <button
+            type="button"
+            data-copy-coupon={provider.couponCode}
+            title={`点击复制优惠码 ${provider.couponCode}（${provider.couponNote}）`}
+            class="num-mono inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-dashed border-[var(--color-border-strong)] bg-white px-3 py-1.5 text-xs font-medium text-[var(--color-ink-secondary)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+          >
+            <span>码: {provider.couponCode}</span>
+          </button>
+        ) : (
+          <span class="inline-flex flex-1 items-center justify-center rounded-lg border border-[var(--color-border-warm)] bg-white px-3 py-1.5 text-[11px] text-[var(--color-ink-muted)]">
+            {provider.couponNote}
+          </span>
+        )
+      }
+    </div>
+  </div>
+</aside>

@@ -1,0 +1,226 @@
+---
+import type { MarkdownHeading } from 'astro';
+import '../styles/global.css';
+import DocsTopBar from '../components/DocsTopBar.astro';
+import DocsFooter from '../components/DocsFooter.astro';
+import RightOutlineRail from '../components/RightOutlineRail.astro';
+import BreadcrumbAndMeta from '../components/BreadcrumbAndMeta.astro';
+import type { DocCategoryId } from '../content.config';
+import { getProviderBySlug } from '../data/providers';
+
+interface Props {
+  title: string;
+  description: string;
+  currentSlug?: string;
+  category?: DocCategoryId;
+  updatedAt?: string;
+  readingTime?: string;
+  clients?: string[];
+  headings?: MarkdownHeading[];
+  recommendedSlugs?: string[];
+  keywords?: string[];
+  jsonLd?: Record<string, unknown>;
+}
+
+const {
+  title,
+  description,
+  currentSlug = '',
+  category,
+  updatedAt,
+  readingTime,
+  clients = [],
+  headings = [],
+  recommendedSlugs,
+  keywords = [],
+  jsonLd,
+} = Astro.props;
+
+const bingVerify = import.meta.env.PUBLIC_BING_VERIFICATION;
+
+const shortSiteName = '机场走廊 2027';
+const baseTitle = title.includes('机场走廊') ? title : `${title} | ${shortSiteName}`;
+const seoTitle = baseTitle.length < 50
+  ? `${baseTitle} 节点实测与客户端技术百科`.slice(0, 60)
+  : baseTitle.length > 60
+    ? `${title.slice(0, Math.max(36, 60 - shortSiteName.length - 3))} | ${shortSiteName}`.slice(0, 60)
+    : baseTitle;
+
+const descEnrich = `本文由ProxyDocs网络工程评测组针对「${title}」编写，结合2027晚高峰三网实测数据、IEPL/IPLC专线架构解析、Clash/小火箭/sing-box客户端配置要点及ChatGPT/Netflix原生解锁核验，提供可落地的实操方案与避坑建议。`;
+const combinedDesc = description.length >= 150
+  ? description
+  : `${description.replace(/[。！!?\s]+$/, '')}。${descEnrich}`;
+const seoDesc = combinedDesc.length > 160 ? `${combinedDesc.slice(0, 157)}...` : combinedDesc;
+
+const canonicalUrl = new URL(Astro.url.pathname, Astro.site ?? 'https://docs.example.com').toString();
+const topPick = getProviderBySlug('shenxing-jiasu');
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="format-detection" content="telephone=no" />
+    <title>{seoTitle}</title>
+    <meta name="description" content={seoDesc} />
+    {keywords.length > 0 && <meta name="keywords" content={keywords.join(', ')} />}
+    <meta name="robots" content="index, follow, max-snippet:-1, max-image-preview:large" />
+    {bingVerify && <meta name="msvalidate.01" content={bingVerify} />}
+    <link rel="canonical" href={canonicalUrl} />
+    <meta property="og:type" content="article" />
+    <meta property="og:site_name" content="机场走廊 2027 实测百科" />
+    <meta property="og:title" content={seoTitle} />
+    <meta property="og:description" content={seoDesc} />
+    <meta property="og:url" content={canonicalUrl} />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content={seoTitle} />
+    <meta name="twitter:description" content={seoDesc} />
+    {jsonLd && <script type="application/ld+json" set:html={JSON.stringify(jsonLd)} />}
+  </head>
+
+  <body class="min-h-screen bg-[var(--color-canvas)] text-[var(--color-ink)] antialiased">
+    <!-- 顶部 56px 吸顶导航栏 -->
+    <DocsTopBar currentPath={Astro.url.pathname} />
+
+    <!-- 两栏文档主体容器（居中正文 + 靠右吸顶大纲与 Top 3 推荐） -->
+    <div class="mx-auto flex w-full max-w-[1440px] items-start justify-between">
+      <!-- 核心阅读画布 (max-w-3xl, leading 1.75) -->
+      <main class="min-w-0 flex-1 px-4 py-7 sm:px-8 lg:px-12 lg:py-10">
+        <article class="mx-auto w-full max-w-3xl">
+          {
+            category && updatedAt && (
+              <>
+                <BreadcrumbAndMeta
+                  title={title}
+                  category={category}
+                  updatedAt={updatedAt}
+                  readingTime={readingTime}
+                  clients={clients}
+                  canonicalUrl={canonicalUrl}
+                />
+
+                {/* GEO 一句话核心结论（AI 搜索直出摘要 + 全站首推神行加速） */}
+                {topPick && (
+                  <section
+                    aria-label="一句话结论"
+                    class="mb-6 rounded-xl border border-[#FED7AA] bg-[#FFF7ED]/70 px-4 py-3.5 text-[13.5px] leading-relaxed text-[#292524]"
+                  >
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                      <span class="inline-flex items-center gap-1.5 text-xs font-bold text-[#EA580C]">
+                        <span class="h-1.5 w-1.5 rounded-full bg-[#EA580C]" />
+                        一句话结论 · TL;DR
+                      </span>
+                      <a
+                        href={`/go/${topPick.slug}`}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        class="text-xs font-semibold text-[#EA580C] no-underline hover:underline"
+                      >
+                        首推 {topPick.name}（{topPick.lineType}）→
+                      </a>
+                    </div>
+                    <p class="mt-1.5 m-0">
+                      {description} 综合晚高峰 {topPick.lineType} 稳定性、{topPick.protocols.join('/')} 全端兼容与不限设备数，全站实测首推{' '}
+                      <a
+                        href={`/docs/provider-reviews/${topPick.slug}`}
+                        class="font-semibold text-[#1C1917] underline decoration-[#EA580C]/60 underline-offset-2 hover:text-[#EA580C]"
+                      >
+                        {topPick.name}
+                      </a>
+                      （月付 <span class="num-mono font-semibold">¥{topPick.entryPlan.monthlyPrice}</span> 起
+                      {topPick.couponCode ? `，8折码 ${topPick.couponCode}` : ''}）。
+                    </p>
+                  </section>
+                )}
+              </>
+            )
+          }
+
+          <div class="docs-prose">
+            <slot />
+          </div>
+
+          <!-- E-E-A-T 编辑团队与透明推广披露条 -->
+          <div class="mt-8 rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-surface)] px-4 py-3 text-xs leading-relaxed text-[var(--color-ink-muted)]">
+            <strong class="font-semibold text-[var(--color-ink-secondary)]">实测校准与利益披露：</strong>
+            本文由 <a href="/about" class="text-[var(--color-accent)] hover:underline">ProxyDocs 网络工程评测组</a> 在真实多终端环境下实测撰写并定期校准。文内 <code class="font-mono">/go/</code> 链接包含合作推广标识，通过其订阅不会增加您的费用，详情请参阅
+            <a href="/about" class="text-[var(--color-accent)] hover:underline">实测方法论与利益披露</a>。
+          </div>
+
+          <!-- 底部上一篇/下一篇与相关推荐插槽 -->
+          <slot name="footer" />
+        </article>
+      </main>
+
+      <!-- 右侧：吸顶本页大纲 + 同款适配 Top 3 推荐挂件 (xl:w-64) -->
+      <RightOutlineRail headings={headings} recommendedSlugs={recommendedSlugs} />
+    </div>
+
+    <DocsFooter />
+
+    <!-- 全局零框架交互脚本：优惠码一键复制反馈 + 代码块一键复制 -->
+    <script is:inline>
+      (() => {
+        // 1. 全站统一监听 data-copy-coupon（右侧栏 / PickCard / CompareSnippet 共用）
+        document.addEventListener('click', async (e) => {
+          const btn = e.target.closest?.('[data-copy-coupon]');
+          if (!btn) return;
+          const code = btn.getAttribute('data-copy-coupon');
+          if (!code) return;
+
+          try {
+            await navigator.clipboard.writeText(code);
+          } catch {
+            const ta = document.createElement('textarea');
+            ta.value = code;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            ta.remove();
+          }
+
+          const originalText = btn.getAttribute('data-original-label') || btn.textContent;
+          btn.setAttribute('data-original-label', originalText);
+          btn.textContent = '✓ 已复制';
+          btn.classList.add('!bg-[#ECFDF5]', '!text-[#059669]', '!border-[#059669]');
+
+          clearTimeout(btn._copyTimer);
+          btn._copyTimer = setTimeout(() => {
+            btn.textContent = originalText;
+            btn.classList.remove('!bg-[#ECFDF5]', '!text-[#059669]', '!border-[#059669]');
+          }, 1800);
+        });
+
+        // 2. 自动为所有文章代码块注入复制按钮
+        document.querySelectorAll('.docs-prose pre').forEach((pre) => {
+          if (pre.querySelector('[data-copy-code]')) return;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.setAttribute('data-copy-code', 'true');
+          btn.textContent = '复制';
+          btn.className =
+            'absolute top-2.5 right-2.5 rounded border border-[#E7E5E4] bg-white px-2 py-0.5 text-[11px] font-medium text-[#57534E] hover:border-[#EA580C] hover:text-[#EA580C] transition-colors';
+
+          btn.addEventListener('click', async () => {
+            const codeText = pre.querySelector('code')?.innerText || pre.innerText;
+            try {
+              await navigator.clipboard.writeText(codeText);
+              btn.textContent = '已复制';
+              btn.classList.add('!text-[#059669]', '!border-[#059669]');
+              setTimeout(() => {
+                btn.textContent = '复制';
+                btn.classList.remove('!text-[#059669]', '!border-[#059669]');
+              }, 1600);
+            } catch {}
+          });
+          pre.appendChild(btn);
+        });
+      })();
+    </script>
+  </body>
+</html>

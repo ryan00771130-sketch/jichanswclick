@@ -1,0 +1,105 @@
+---
+import { CATEGORY_MAP, type CategoryId } from '../data/categories';
+
+export interface Props {
+  category: CategoryId;
+  title: string;
+  updatedAt: string;
+  readingTime: number;
+  clients?: string[];
+  currentPath: string;
+}
+
+const {
+  category,
+  title,
+  updatedAt,
+  readingTime,
+  clients = [],
+  currentPath,
+} = Astro.props;
+
+const catInfo = CATEGORY_MAP[category];
+const origin = Astro.site?.toString().replace(/\/$/, '') ?? Astro.url.origin;
+
+const breadcrumbJsonLd = {
+  '@context': 'https://schema.org',
+  '@type': 'BreadcrumbList',
+  itemListElement: [
+    {
+      '@type': 'ListItem',
+      position: 1,
+      name: '首页',
+      item: `${origin}/`,
+    },
+    {
+      '@type': 'ListItem',
+      position: 2,
+      name: catInfo.shortTitle,
+      item: `${origin}/#cat-${catInfo.id}`,
+    },
+    {
+      '@type': 'ListItem',
+      position: 3,
+      name: title,
+      item: `${origin}${currentPath}`,
+    },
+  ],
+};
+---
+
+<header class="mb-7 border-b border-[#E7E5E4] pb-6">
+  <!-- BreadcrumbList JSON-LD 结构化数据 -->
+  <script type="application/ld+json" set:html={JSON.stringify(breadcrumbJsonLd)} />
+
+  <!-- 面包屑导航 -->
+  <nav aria-label="面包屑导航" class="mb-3 flex flex-wrap items-center gap-1.5 text-xs text-[#78716C]">
+    <a href="/" class="transition hover:text-[#EA580C]">首页</a>
+    <span aria-hidden="true">/</span>
+    <a href={`/#cat-${catInfo.id}`} class="transition hover:text-[#EA580C]">
+      {catInfo.shortTitle}
+    </a>
+    <span aria-hidden="true">/</span>
+    <span class="truncate font-medium text-[#57534E]" aria-current="page">
+      {title}
+    </span>
+  </nav>
+
+  <!-- 文章主标题 -->
+  <h1 class="text-[28px] font-bold leading-tight tracking-tight text-[#1C1917] sm:text-[32px]">
+    {title}
+  </h1>
+
+  <!-- 时效与元数据栏 -->
+  <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-xs text-[#78716C]">
+    <span class="inline-flex items-center gap-1.5">
+      <span class="h-1.5 w-1.5 rounded-full bg-[#059669]"></span>
+      <span>最后实测校准：</span>
+      <time datetime={updatedAt} class="num-mono font-medium text-[#57534E]">
+        {updatedAt}
+      </time>
+    </span>
+
+    <span aria-hidden="true" class="text-[#E7E5E4]">|</span>
+
+    <span class="inline-flex items-center gap-1">
+      <span>预计阅读</span>
+      <span class="num-mono font-medium text-[#57534E]">
+        {String(readingTime).includes('分钟') ? readingTime : `${readingTime} 分钟`}
+      </span>
+    </span>
+
+    {clients.length > 0 && (
+      <>
+        <span aria-hidden="true" class="text-[#E7E5E4]">|</span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          {clients.map((client) => (
+            <span class="rounded border border-[#E7E5E4] bg-[#FAF9F5] px-2 py-0.5 font-mono text-[11px] text-[#57534E]">
+              {client}
+            </span>
+          ))}
+        </div>
+      </>
+    )}
+  </div>
+</header>

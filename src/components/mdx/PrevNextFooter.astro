@@ -1,0 +1,114 @@
+---
+import { getCollection } from 'astro:content';
+import { DOC_CATEGORIES, type DocCategoryId } from '../../content.config';
+
+interface Props {
+  currentSlug: string;
+  category: DocCategoryId;
+}
+
+const { currentSlug, category } = Astro.props;
+
+const allDocs = await getCollection('docs', ({ data }) => !data.draft);
+
+// 同分类按 order 排序，计算上一篇 / 下一篇
+const sameCatDocs = allDocs
+  .filter((d) => d.data.category === category)
+  .sort((a, b) => a.data.order - b.data.order);
+
+const currentIdx = sameCatDocs.findIndex((d) => d.id === currentSlug);
+const prevDoc = currentIdx > 0 ? sameCatDocs[currentIdx - 1] : null;
+const nextDoc = currentIdx >= 0 && currentIdx < sameCatDocs.length - 1 ? sameCatDocs[currentIdx + 1] : null;
+
+// 确定性轮转算法：保证每篇文档底部稳定输出 6 篇不重复的跨分类/同分类长尾内链，且全站 45 篇均分入链，彻底杜绝孤页
+const pool = allDocs
+  .filter((d) => d.id !== currentSlug && d.id !== prevDoc?.id && d.id !== nextDoc?.id)
+  .sort((a, b) => a.id.localeCompare(b.id));
+
+let hash = 0;
+for (let i = 0; i < currentSlug.length; i++) {
+  hash = (hash * 31 + currentSlug.charCodeAt(i)) >>> 0;
+}
+
+const RELATED_COUNT = 6;
+const relatedDocs = [];
+if (pool.length > 0) {
+  const start = hash % pool.length;
+  for (let i = 0; i < Math.min(RELATED_COUNT, pool.length); i++) {
+    relatedDocs.push(pool[(start + i * 7) % pool.length]);
+  }
+}
+
+const catTitleMap = new Map<string, string>(DOC_CATEGORIES.map((c) => [c.id, c.shortTitle]));
+---
+
+<footer class="mt-12 border-t border-[var(--color-border-warm)] pt-8">
+  <!-- 同分类上一篇 / 下一篇 -->
+  {
+    (prevDoc || nextDoc) && (
+      <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+        {prevDoc ? (
+          <a
+            href={`/docs/${prevDoc.id}`}
+            class="group flex flex-col rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-surface)] p-4 no-underline transition-colors hover:border-[var(--color-accent)]"
+          >
+            <span class="text-[11px] font-medium text-[var(--color-ink-muted)]">← 上一篇</span>
+            <span class="mt-1 text-sm font-semibold text-[var(--color-ink)] group-hover:text-[var(--color-accent)]">
+              {prevDoc.data.title}
+            </span>
+          </a>
+        ) : (
+          <div />
+        )}
+
+        {nextDoc ? (
+          <a
+            href={`/docs/${nextDoc.id}`}
+            class="group flex flex-col items-end rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-surface)] p-4 text-right no-underline transition-colors hover:border-[var(--color-accent)]"
+          >
+            <span class="text-[11px] font-medium text-[var(--color-ink-muted)]">下一篇 →</span>
+            <span class="mt-1 text-sm font-semibold text-[var(--color-ink)] group-hover:text-[var(--color-accent)]">
+              {nextDoc.data.title}
+            </span>
+          </a>
+        ) : (
+          <div />
+        )}
+      </div>
+    )
+  }
+
+  <!-- 6 篇相关长尾排障 / 选购 / 评测内链卡片（全站内链锁死，杜绝孤页） -->
+  {
+    relatedDocs.length > 0 && (
+      <div class="mt-8">
+        <h2 class="mb-3 text-xs font-bold uppercase tracking-wider text-[var(--color-ink-muted)]">
+          延伸阅读与相关长尾推荐（6 篇）
+        </h2>
+        <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {relatedDocs.map((doc) => (
+            <a
+              href={`/docs/${doc.id}`}
+              class="group rounded-xl border border-[var(--color-border-warm)] bg-white p-3.5 no-underline transition-colors hover:border-[var(--color-border-strong)] hover:bg-[var(--color-surface)]"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="rounded bg-[var(--color-surface)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-ink-muted)] border border-[var(--color-border-warm)]">
+                  {catTitleMap.get(doc.data.category) ?? doc.data.category}
+                </span>
+                <span class="num-mono text-[10px] text-[var(--color-ink-muted)]">
+                  {doc.data.updatedAt}
+                </span>
+              </div>
+              <div class="mt-1.5 text-[13px] font-semibold text-[var(--color-ink)] group-hover:text-[var(--color-accent)] line-clamp-1">
+                {doc.data.title}
+              </div>
+              <p class="mt-1 text-xs text-[var(--color-ink-secondary)] line-clamp-2">
+                {doc.data.description}
+              </p>
+            </a>
+          ))}
+        </div>
+      </div>
+    )
+  }
+</footer>

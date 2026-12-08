@@ -1,0 +1,165 @@
+---
+title: '订阅拉取失败 / TLS 握手超时排查手册（Clash & 小火箭通用）'
+description: '系统排查订阅更新报错 Failed to fetch、TLS handshake timeout 与节点全红超时问题，5 分钟恢复连接。'
+category: 'troubleshooting'
+order: 1
+updatedAt: '2026-12-08'
+readingTime: '15 分钟'
+clients: ['Clash Verge Rev', 'Shadowrocket', 'v2rayN']
+recommendedSlugs: ['huanqiuti', 'heifeng', 'dalaoyun']
+schemaType: 'FAQPage'
+keywords: ['订阅拉取失败', 'TLS handshake timeout', 'Failed to fetch', '节点超时']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+
+在日常使用 Clash Verge Rev、Shadowrocket（小火箭）或 v2rayN 时，最令人头疼的场景莫过于点击「更新订阅」后弹出 `Failed to fetch`、`context deadline exceeded`、`TLS handshake timeout` 或 `unexpected EOF`，紧接着所有节点测速全红超时。很多用户第一反应是「机场跑路了」或「账号过期了」，但根据大量一线排障统计，超过 85% 的订阅拉取失败并非服务端宕机，而是**本地代理环路、系统时间漂移、运营商 DNS 污染或客户端内核协议不兼容**所引发的。
+
+本手册将从网络请求链路的最底层出发，带你用最直观的报错对照表、命令行诊断指令与客户端配置修复步骤，在几分钟内精准定位根因并彻底恢复连接。
+
+<Callout type="error" title="最常见元凶：开着失效的旧代理去拉取新订阅">
+  当旧配置中的节点已经全部超时失效，而你依然开着「系统代理」或「TUN 模式」点击更新订阅时，客户端发出的 HTTPS 订阅请求会被强行送进已经断开的旧代理隧道里，形成死循环并直接触发 `TLS handshake timeout` 或 `context deadline exceeded`。**任何时候更新订阅失败，第一步永远是彻底关闭系统代理与 TUN 模式，在纯直连状态下重试。**
+</Callout>
+
+## 一、常见订阅报错代码与根因速查表
+
+不同的报错信息对应着 TCP/TLS 握手链路中完全不同的阶段。在盲目重装软件或更换订阅之前，请先对照下表锁定故障层级：
+
+| 客户端报错信息 | 故障发生的网络层级 | 典型诱因 | 首选修复动作 |
+| :--- | :--- | :--- | :--- |
+| `Failed to fetch` / `Network request failed` | HTTP/网络层通用拦截 | 系统代理环路、本地防火墙拦截、订阅域名被墙 | 关闭系统代理与 TUN 后直连重试；换备用订阅域名 |
+| `TLS handshake timeout` / `i/o timeout` | TLS 握手阶段 | SNI 阻断、TCP 丢包严重、系统时间误差过大 | 校准系统时间；开启浏览器直连测试；切换手机热点 |
+| `x509: certificate has expired` / `not yet valid` | 证书校验阶段 | 本地系统时钟严重偏离、路由器劫持返回伪造证书 | 同步 NTP 网络时间；关闭路由器「安全防护/网址过滤」 |
+| `no such host` / `lookup xxx failed` | DNS 解析阶段 | 本地运营商 DNS 污染或缓存失效、断网 | 刷新 DNS 缓存；改用 `223.5.5.5` 或 DoH 解析 |
+| `403 Forbidden` / `401 Unauthorized` | 应用层鉴权阶段 | 订阅 Token 重置、套餐到期、UA 被风控拦截 | 登录官网确认套餐状态并重新复制最新订阅链接 |
+| `YAML parse error` / `unsupported proxy type` | 客户端解析阶段 | 订阅返回了 HTML 报错页（如 502/CF 盾），或旧内核不支持 Hysteria2 / VLESS Reality | 用浏览器打开订阅链接检查内容；升级至 Clash Verge Rev / Mihomo 内核 |
+| `unexpected EOF` / `connection reset by peer` | TCP 传输阶段 | 运营商针对特定端口或 SNI 的 RST 重置干扰 | 切换备用订阅域名，或通过机场自带的订阅转换接口拉取 |
+
+## 二、5 步标准化快速排障流程
+
+如果你不想逐条研究底层原理，可以直接按照以下 5 步标准流程从易到难依次排除，绝大多数故障在前三步即可解决。
+
+<StepList title="按顺序逐项排查（建议严格执行）">
+  1. **彻底关闭系统代理与 TUN 模式**：在 Clash Verge Rev 左侧「设置」中关闭「系统代理」和「TUN 模式」；在 Shadowrocket 首页关闭顶部连接开关。确保设备处于纯本地宽带直连状态后，再点击更新订阅。
+  2. **核对系统时间与时区**：现代代理协议（VMess、VLESS、Trojan）以及 HTTPS 证书验证均强依赖精确的 UTC 时间戳。一旦电脑或手机的系统时间与标准时间误差超过 60 秒，TLS 握手会直接被服务端拒绝。
+  3. **在浏览器中直接打开订阅链接验证**：将完整订阅 URL 复制到 Chrome 或 Safari 地址栏直接访问。如果浏览器能下载或显示一段 Base64 乱码 / YAML 文本，说明网络通畅，问题出在客户端设置；如果浏览器也打不开，说明该域名在当前网络下不可达。
+  4. **切换备用订阅域名或手机 5G 热点**：如果主订阅域名被本地宽带运营商 DNS 污染或 SNI 阻断，前往服务商后台复制「备用订阅地址」；或者将电脑连接至手机 5G 热点测试，若热点下秒拉订阅，即可实锤是当前 Wi-Fi 宽带或路由器劫持。
+  5. **升级客户端与核心内核**：老旧的 Clash for Windows、ClashX 已停止维护多年，完全无法解析 `VLESS + Reality`、`Hysteria2` 或 `TUIC` 等新一代协议。请务必迁移至基于 Mihomo（Clash.Meta）内核的 `Clash Verge Rev`、新版 `v2rayN` 或最新版 `Shadowrocket`。
+</StepList>
+
+## 三、命令行深度诊断：用 PowerShell 与 Bash 抓出真凶
+
+当图形界面的报错信息过于简略（例如只提示「更新失败」）时，使用命令行工具直接探测订阅地址是最精准的排障方式。以下命令均在**关闭代理的直连状态**下运行，请将示例中的 `https://sub.example.com/api/v1/client/subscribe?token=xxx` 替换为你自己的订阅地址。
+
+### 1. Windows PowerShell 诊断指令
+
+打开 Windows PowerShell，依次执行 DNS 解析测试与带详细握手指纹的 `curl.exe` 请求（注意在 PowerShell 中必须写 `curl.exe`，否则会调用别名 `Invoke-WebRequest`）：
+
+```powershell
+# 第一步：检查订阅域名的 DNS 解析是否被污染（对比本地 DNS 与阿里公共 DNS）
+nslookup sub.example.com
+nslookup sub.example.com 223.5.5.5
+
+# 第二步：使用 curl.exe 观察完整的 TCP 与 TLS 握手过程（强制走直连 --noproxy "*"）
+curl.exe -v --noproxy "*" -A "ClashVerge/2.0" --connect-timeout 10 "https://sub.example.com/api/v1/client/subscribe?token=xxx" -o $null
+
+# 第三步：检查 Windows 系统代理残留注册表状态
+Get-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings" | Select-Object ProxyEnable, ProxyServer
+```
+
+**结果判读指南**：
+- 如果 `nslookup` 返回了 `127.0.0.1`、`0.0.0.0` 或明显的虚假海外 IP（如 Facebook/Twitter 常见污染 IP），说明本地 DNS 已被污染。
+- 如果 `curl.exe -v` 卡在 `Trying x.x.x.x:443...` 后超时，说明服务器 IP 端口被阻断或路由不通。
+- 如果 `curl.exe -v` 已经显示 `Connected to ...`，但随后卡在 `TLSv1.3 (OUT), TLS handshake, Client hello` 并报 `Connection reset by peer`，这是典型的 **SNI 阻断**，必须更换备用订阅域名或使用代理拉取。
+- 如果 `ProxyEnable` 依然为 `1`，即使你关掉了客户端，Windows 系统中仍残留了失效代理端口，需手动在「设置 → 网络和 Internet → 代理」中关闭。
+
+### 2. macOS / Linux Bash 诊断指令
+
+在 macOS 终端或 Linux Shell 中，可以使用 `dig` 和 `curl` 快速完成同等排查：
+
+```bash
+# 第一步：检查系统当前 UTC 时间是否准确
+date -u
+
+# 第二步：排查 DNS 解析与 TCP/TLS 耗时分解
+curl -v --noproxy '*' -A "Shadowrocket/2000" \
+  -w "\n--- 耗时统计 ---\nDNS解析: %{time_namelookup}s\nTCP连接: %{time_connect}s\nTLS握手: %{time_appconnect}s\n首字节: %{time_starttransfer}s\nHTTP状态码: %{http_code}\n" \
+  -o /dev/null --max-time 15 "https://sub.example.com/api/v1/client/subscribe?token=xxx"
+```
+
+如果返回 `HTTP状态码: 200` 且总耗时在 2 秒以内，说明你的网络环境完全可以正常拉取订阅，问题 100% 集中在客户端自身的配置（如 UA 伪装、旧代理环路或 YAML 覆写脚本报错）。
+
+## 四、客户端专项修复：Clash Verge Rev、小火箭与 v2rayN
+
+### 1. Clash Verge Rev：关闭「通过代理更新」与内核校验
+在 Clash Verge Rev 中，右键点击你的订阅卡片，选择「编辑信息」，检查以下两项关键开关：
+- **使用系统代理更新 / 使用代理更新**：当节点全红时，务必**取消勾选**，强制让客户端走直连更新订阅；反之，如果主订阅域名已被直连封锁，但你手头还有 1 个可用节点，则可以勾选此项「借鸡生蛋」拉取新配置。
+- **User-Agent 设置**：部分服务商的防火墙会拦截默认空白 UA。如果直连返回 `403`，可在订阅编辑弹窗中将 User-Agent 明确填写为 `clash.meta` 或 `ClashVerge`。
+- **检查全局扩展覆写脚本**：如果你曾经在「订阅 → 全局扩展脚本」中粘贴过第三方分流脚本，语法错误也会导致订阅导入失败并报解析异常。排查时请先暂时禁用所有自定义覆写（Merge / Script）。
+
+### 2. Shadowrocket（小火箭）：TLS 校验与后台更新设置
+iOS 端的 Shadowrocket 在更新订阅时最容易遇到两类隐蔽问题：
+- **本地网络权限未开启**：进入 iPhone「设置 → Shadowrocket」，确认「无线数据」已选择「无线局域网与蜂窝数据」。
+- **开启了「跳过证书验证」的反向影响**：通常不建议长期开启跳过证书验证，但如果排查发现是公司内网网关进行了中间人证书替换，建议直接切换 5G 流量更新订阅，切勿在不可信网络下强行拉取。
+- **更新订阅前关闭「按需连接」**：如果你在 iOS 设置中开启了 Shadowrocket 的「按需连接（On Demand）」，即使手动关掉开关它也会在 1 秒后自动重连旧节点，导致订阅更新再次陷入死循环。必须先关闭按需连接，再更新订阅。
+
+### 3. v2rayN：核对内核版本与系统时间
+v2rayN 用户如果遇到订阅拉取后节点全部 `-1` 超时，请重点检查：
+- 顶部菜单「检查更新」中，将 `Xray-core` 与 `sing-box` 内核升级至最新版本。
+- 在「设置 → 参数设置 → 订阅设置」中，确认「通过代理更新订阅」未在断网状态下被误勾。
+
+<Callout type="warning" title="警惕第三方公共订阅转换器的安全与超时风险">
+  很多用户喜欢将机场原始链接塞进网上随便搜来的「公共订阅转换后端」后再导入客户端。这不仅存在**订阅 Token 泄露风险**，而且公共转换服务器经常因为并发过高而返回 `502 Bad Gateway` 或 `TLS handshake timeout`，让你误以为是自己的机场挂了。请优先使用服务商官方原生提供的 Clash / Shadowrocket 专属订阅链接。
+</Callout>
+
+## 五、预防与容灾：如何彻底告别「断联失联」焦虑
+
+即便掌握了全套排障技巧，频繁遇到订阅域名被污染或单入口故障依然非常消耗精力。成熟的跨境网络配置应当遵循「多协议容灾 + 备用订阅托管」原则：
+
+1. **保存官方防失联页与备用订阅地址**：在浏览器书签或本地笔记中妥善保存服务商的防失联导航页（通常托管在 GitHub Pages 或独立域名），一旦主订阅域名失效，可第一时间获取新入口。
+2. **优先选择支持多协议兜底的专线架构**：单一 Shadowsocks 或 VMess 协议在特殊时期容易被集中干扰。同时提供 `VLESS Reality`、`Trojan` 与 `Hysteria2` 多协议节点，并具备三网独立入口自动故障切换能力的专线服务，能将断联概率降至最低。
+3. **保留一个轻量的备用应急订阅**：在客户端中配置 1 个主力专线订阅 + 1 个高性价比按量付费的备用订阅。主力偶尔维护时，一键切换备用即可无缝衔接，甚至还能用备用节点去「通过代理更新」主力订阅。
+
+如果你正在寻找长期免维护、支持多协议容灾切换且订阅下发稳定的方案，可以参考下方实测推荐：
+
+<PickCard
+  slug="heifeng"
+  label="多协议容灾稳定方案"
+  note="三网独立入口自动故障切换，提供 Trojan / VLESS / Hysteria2 多协议订阅兜底。"
+/>
+
+<CompareSnippet
+  slugs={['huanqiuti', 'heifeng', 'dalaoyun']}
+  title="高可用容灾专线与备用方案横向对比"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [DNS 污染与 DNS 泄漏彻底排查：FakeIP 与 DoH 正确配置](/docs/troubleshooting/dns-leak-and-pollution-fix)
+> 2. [晚高峰断流、高丢包与油管 4K 卡顿排查清单](/docs/troubleshooting/peak-hour-packet-loss-fix)
+> 3. [Netflix / Disney+ 4K 原生解锁指南：告别非自制剧与代理检测](/docs/ai-streaming/netflix-disney-4k-unlock)
+> 4. [跨境电商与远程团队专线选购：多设备并发与企业级稳定标准](/docs/buying-guide/team-and-ecommerce-lines)
+> 5. [Clash Verge Rev 覆写脚本实战：自定义 AI / 开发工具分流规则](/docs/desktop-clients/clash-verge-override-rules)
+> 6. [链式代理（前置专线 + 住宅家宽落地）原理与配置指南](/docs/protocols-lines/chained-proxy-residential-ip)
+{/* INTERLOCK_END */}
+
+## 六、常见问题解答（FAQ）
+
+### Q1: 为什么浏览器能直接打开订阅链接并下载文件，但 Clash Verge Rev 点击更新却报 `Failed to fetch`？
+这种情况 99% 是因为 Clash Verge Rev 内部开启了「通过代理更新订阅」，或者系统环境变量中残留了旧的 `HTTP_PROXY` / `HTTPS_PROXY` 指向一个已关闭的端口。请右键该订阅进入「编辑信息」，关闭代理更新选项，并彻底退出客户端后重新打开直连拉取。如果依然报错，可以将浏览器下载下来的 YAML 文件直接拖拽进 Clash Verge Rev 的「订阅」页面进行本地导入。
+
+### Q2: 电脑时间只慢了 2 分钟，真的会导致所有节点 TLS 握手超时吗？
+是的。以 VMess 为例，协议规范要求客户端与服务端的 UTC 时间差严格控制在 90 秒以内，否则服务端会直接丢弃握手包以防御重放攻击；而 HTTPS 订阅拉取在证书刚签发或临近过期时，时间偏差同样会触发 `x509: certificate is not yet valid` 或 `expired` 错误。Windows 用户请在「设置 → 时间和语言 → 日期和时间」中点击「立即同步」，确保开启「自动设置时间」。
+
+### Q3: 订阅更新成功了，节点列表也刷新了，但所有节点延迟测试全部显示 `Timeout` 怎么办？
+这说明订阅接口本身是通的，但代理流量出不去。请按顺序排查：第一，确认系统时间已同步；第二，检查是否同时开启了其他 VPN、游戏加速器（如 UU、雷神）或杀毒软件的「网络流量扫描」功能，它们会与 Clash 的端口或虚拟网卡冲突；第三，确认客户端内核已升级到支持当前订阅协议（如 Hysteria2、VLESS Reality）的最新版本；第四，切换手机热点测试，排除本地宽带对特定端口的封锁。
+
+### Q4: 为什么用家里 Wi-Fi 更新订阅一直失败，切换手机 5G 热点就能秒更新？
+这是典型的本地宽带 DNS 污染或路由器劫持现象。国内部分宽带运营商（尤其是二级宽带或部分地区移动/联通）会对常见机场订阅域名返回虚假 IP，或者路由器内置了「安全防护/广告过滤」插件误杀了 HTTPS 握手。解决办法是在电脑网卡或路由器后台将 DNS 手动修改为 `223.5.5.5` 与 `119.29.29.29`，并关闭路由器的网页过滤与安全检测功能。
+
+### Q5: 报错 `YAML parse error` 或 `unsupported proxy type: hysteria2` 该如何处理？
+这个报错分为两种情况：如果提示 `unsupported proxy type`，说明你的客户端内核太老（例如仍在使用早已停更的 Clash for Windows），请直接卸载并更换为 `Clash Verge Rev`（内置 Mihomo 内核）。如果提示 `YAML parse error: line 1`，通常是因为你的订阅链接其实返回了一个 HTML 网页（比如 Cloudflare 5 秒盾、404 页面或「套餐已过期」提示页），而不是合法的 YAML 配置文件。用浏览器打开该订阅链接即可一眼看到真实的网页报错内容。

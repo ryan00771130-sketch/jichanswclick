@@ -1,0 +1,41 @@
+---
+interface Props {
+  type?: 'tip' | 'warning' | 'error';
+  title?: string;
+}
+
+const { type = 'tip', title } = Astro.props;
+
+const STYLES = {
+  tip: {
+    defaultTitle: '实操提示',
+    wrapper: 'border-[#A7F3D0] bg-[#ECFDF5]/70',
+    titleColor: 'text-[#059669]',
+    dot: 'bg-[#059669]',
+  },
+  warning: {
+    defaultTitle: '常见配置误区',
+    wrapper: 'border-[#FED7AA] bg-[#FFF7ED]/80',
+    titleColor: 'text-[#C2410C]',
+    dot: 'bg-[#EA580C]',
+  },
+  error: {
+    defaultTitle: '订阅拉取 / 连接失败排查',
+    wrapper: 'border-[#FECACA] bg-[#FEF2F2]/80',
+    titleColor: 'text-[#B91C1C]',
+    dot: 'bg-[#DC2626]',
+  },
+} as const;
+
+const style = STYLES[type] ?? STYLES.tip;
+---
+
+<aside class:list={['my-5 rounded-xl border p-4 text-[14px] leading-relaxed', style.wrapper]}>
+  <div class:list={['mb-1.5 flex items-center gap-2 text-xs font-bold', style.titleColor]}>
+    <span class:list={['h-2 w-2 rounded-full', style.dot]} aria-hidden="true" />
+    <span>{title ?? style.defaultTitle}</span>
+  </div>
+  <div class="text-[var(--color-ink-secondary)] [&>p]:m-0 [&>p+p]:mt-2">
+    <slot />
+  </div>
+</aside>

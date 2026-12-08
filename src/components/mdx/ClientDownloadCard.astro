@@ -1,0 +1,137 @@
+---
+export type ClientId = 'clash-verge-rev' | 'v2rayn' | 'stash' | 'sing-box' | 'shadowrocket' | 'quantumult-x' | 'loon' | 'flclash';
+
+interface Props {
+  client: ClientId;
+}
+
+const CLIENTS: Record<
+  ClientId,
+  {
+    name: string;
+    platform: string;
+    license: string;
+    note: string;
+    links: { label: string; href: string; primary?: boolean }[];
+  }
+> = {
+  'clash-verge-rev': {
+    name: 'Clash Verge Rev',
+    platform: 'Windows / macOS / Linux',
+    license: '开源免费 · Mihomo 内核',
+    note: '推荐直接从 GitHub Releases 下载对应架构的最新稳定版安装包（Windows 选 x64-setup.exe，Apple Silicon 选 aarch64.dmg）。',
+    links: [
+      { label: 'GitHub Releases 官方下载', href: 'https://github.com/clash-verge-rev/clash-verge-rev/releases/latest', primary: true },
+      { label: '官方网站 / 文档', href: 'https://clash-verge-rev.github.io/' },
+    ],
+  },
+  v2rayn: {
+    name: 'v2rayN 7.x',
+    platform: 'Windows / Linux / macOS',
+    license: '开源免费 · Xray / sing-box 双内核',
+    note: 'Windows 新手建议下载带完整内核依赖的 v2rayN-windows-64-SelfContained.zip，解压后即可运行。',
+    links: [
+      { label: 'GitHub Releases 官方下载', href: 'https://github.com/2dust/v2rayN/releases/latest', primary: true },
+      { label: '项目主页', href: 'https://github.com/2dust/v2rayN' },
+    ],
+  },
+  stash: {
+    name: 'Stash',
+    platform: 'macOS / iOS / tvOS',
+    license: 'App Store 买断制 · 原生 Clash 协议',
+    note: '需使用非中国大陆区 Apple ID 登录 App Store 下载，支持 iCloud 跨 Mac / iPhone 同步配置。',
+    links: [
+      { label: 'App Store 官方下载', href: 'https://apps.apple.com/us/app/stash-rule-based-proxy/id1596063349', primary: true },
+      { label: 'Stash 官网文档', href: 'https://stash.ws/' },
+    ],
+  },
+  'sing-box': {
+    name: 'sing-box',
+    platform: 'Windows / macOS / Linux / iOS / Android',
+    license: '开源免费 · 下一代通用内核',
+    note: '桌面命令行与图形客户端均可从 SagerNet 官方仓库获取，iOS / macOS 亦提供 App Store 图形版（SFM / SFI）。',
+    links: [
+      { label: 'GitHub Releases 官方下载', href: 'https://github.com/SagerNet/sing-box/releases/latest', primary: true },
+      { label: '官方文档中心', href: 'https://sing-box.sagernet.org/' },
+    ],
+  },
+  shadowrocket: {
+    name: 'Shadowrocket（小火箭）',
+    platform: 'iOS / iPadOS / Apple Silicon Mac',
+    license: 'App Store 买断制（需外区 Apple ID）',
+    note: '认准开发者 Shadow Launch Technology Limited，切勿下载山寨同名应用。',
+    links: [
+      { label: 'App Store 官方下载', href: 'https://apps.apple.com/us/app/shadowrocket/id932747118', primary: true },
+    ],
+  },
+  'quantumult-x': {
+    name: 'Quantumult X（圈 X）',
+    platform: 'iOS / iPadOS / macOS',
+    license: 'App Store 买断制（需外区 Apple ID）',
+    note: '功能强大的规则分流与 MitM 重写客户端，需使用美区/港区等外区 Apple ID 购买下载。',
+    links: [
+      { label: 'App Store 官方下载', href: 'https://apps.apple.com/us/app/quantumult-x/id1443988620', primary: true },
+    ],
+  },
+  loon: {
+    name: 'Loon',
+    platform: 'iOS / iPadOS / tvOS',
+    license: 'App Store 买断制（需外区 Apple ID）',
+    note: '插件生态丰富、界面现代的 iOS 代理工具，官方提供完善插件文档。',
+    links: [
+      { label: 'App Store 官方下载', href: 'https://apps.apple.com/us/app/loon/id1373567447', primary: true },
+      { label: 'Loon 官方文档', href: 'https://nsloon.app/' },
+    ],
+  },
+  flclash: {
+    name: 'FlClash / ClashMetaForAndroid',
+    platform: 'Android / Windows / macOS / Linux',
+    license: '开源免费 · Mihomo 内核',
+    note: '安卓手机优先下载 arm64-v8a 架构 APK 安装包，支持 VLESS Reality 与 Hysteria2。',
+    links: [
+      { label: 'FlClash GitHub 下载', href: 'https://github.com/chen08209/FlClash/releases/latest', primary: true },
+      { label: 'ClashMetaForAndroid 下载', href: 'https://github.com/MetaCubeX/ClashMetaForAndroid/releases/latest' },
+    ],
+  },
+};
+
+const { client } = Astro.props;
+const item = CLIENTS[client];
+---
+
+<aside class="not-prose my-6 rounded-xl border border-[#E7E5E4] bg-[#FAF9F5] p-4 sm:p-5">
+  <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div class="min-w-0 flex-1">
+      <div class="flex flex-wrap items-center gap-2">
+        <span class="rounded bg-[#ECFDF5] px-2 py-0.5 text-[11px] font-semibold text-[#059669]">
+          官方下载渠道
+        </span>
+        <span class="text-xs font-medium text-[#78716C]">{item.platform}</span>
+        <span class="text-xs text-[#78716C]">· {item.license}</span>
+      </div>
+      <h3 class="mt-1.5 text-base font-bold text-[#1C1917]">{item.name}</h3>
+      <p class="mt-1 text-xs leading-relaxed text-[#57534E]">{item.note}</p>
+    </div>
+
+    <div class="flex shrink-0 flex-wrap gap-2 sm:flex-col sm:items-stretch">
+      {
+        item.links.map((link) => (
+          <a
+            href={link.href}
+            target="_blank"
+            rel="noopener noreferrer"
+            class:list={[
+              'inline-flex items-center justify-center gap-1 rounded-lg px-3.5 py-2 text-xs font-semibold !no-underline transition',
+              link.primary
+                ? 'bg-[#1C1917] !text-white hover:bg-[#EA580C]'
+                : 'border border-[#E7E5E4] bg-white !text-[#1C1917] hover:border-[#EA580C] hover:!text-[#EA580C]',
+            ]}
+          >
+            <span>{link.label}</span>
+            <span aria-hidden="true">↗</span>
+          </a>
+        ))
+      }
+    </div>
+  </div>
+</aside>

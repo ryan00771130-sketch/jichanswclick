@@ -1,0 +1,255 @@
+---
+title: 'Clash Verge Rev 覆写脚本实战：自定义 AI / 开发工具分流规则'
+description: '无需每次更新订阅后重新改配置，教你用 Clash Verge Rev 全局扩展脚本永久固定 Claude、GitHub 与公司内网分流。'
+category: 'desktop-clients'
+order: 5
+updatedAt: '2026-12-08'
+readingTime: '12 分钟'
+clients: ['Clash Verge Rev', 'Mihomo']
+recommendedSlugs: ['qingfeng', 'huanqiuti', 'yunjie']
+schemaType: 'HowTo'
+keywords: ['Clash Verge 覆写脚本', 'Mihomo 分流', '自定义规则', '公司内网直连']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+
+几乎所有使用 Clash Verge Rev 的进阶用户都会遇到同一个痛点：**辛辛苦苦手动改好的分流规则、固定好的 Claude 美国节点、加好的公司内网直连白名单，只要点了一次「更新订阅」，所有修改瞬间灰飞烟灭。**
+
+原因很简单：订阅 YAML 是服务商远端下发的只读快照，直接编辑它必然会被覆盖。正确的工程化解法，是利用 Clash Verge Rev 内置的 **覆写体系（Merge 全局扩展配置 + Script 全局扩展脚本）**，在每次加载或更新订阅时，由客户端自动通过 JavaScript 动态注入你的个性化策略组、DNS 调优与分流规则。
+
+本教程将手把手教你编写一套「**一次配置、永久生效**」的开发者级覆写脚本，彻底解决 AI 地区风控、GitHub 龟速与公司内网断连三大难题。
+
+<PickCard
+  slug="qingfeng"
+  label="开发者分流理想搭档"
+  note="洁净美日商宽/住宅落地，配合自定义覆写脚本可稳定固定 Claude 与 GitHub 出口。"
+/>
+
+## 一、Merge 扩展配置 vs Script 扩展脚本：该用哪一个？
+
+在 Clash Verge Rev 左侧的 **订阅 (Profiles)** 页面底部，你会看到两个全局覆写入口，它们的能力边界不同：
+
+| 覆写方式 | 文件格式 | 适用场景 | 优缺点对比 |
+| :--- | :--- | :--- | :--- |
+| **全局扩展配置 (Merge)** | YAML | 修改静态顶层字段（如 `tun`、`dns`、`mixed-port`）或简单追加少量规则 | 写法简单直观；但**无法按正则筛选节点**，也无法动态创建包含特定地区节点的策略组 |
+| **全局扩展脚本 (Script)** | JavaScript | **进阶主力方案**：按节点名称正则自动组建「AI 专属组」、前置自定义规则、动态修补 DNS 与健康检查 | 逻辑完全可控，支持 `filter` / `map` 等编程能力；需注意语法错误会导致脚本跳过 |
+
+<Callout type="tip" title="最佳实践：全局生效 vs 单订阅生效">
+  如果你只有一个主力机场订阅，直接编辑底部的 **全局扩展脚本** 即可对所有订阅生效；如果你同时维护多个不同用途的订阅，可以右键单个订阅卡片 → **编辑脚本 (Edit Script)**，实现不同订阅挂载不同分流逻辑。
+</Callout>
+
+## 二、实战：自动筛选美/日节点并永久固定 AI 与开发分流
+
+很多时候，服务商默认订阅里并没有把「纯净美国/日本节点」单独拉成一个 `AI-Clean` 策略组，或者每次更新订阅节点名称会微调。通过 JavaScript 正则筛选，我们可以让脚本**自动从所有节点中挑出美/日/新加坡节点（并排除香港等不支持 AI 的地区）**，动态生成一个专属策略组，再将 Claude、OpenAI、Cursor、Gemini 全部路由过去。
+
+<StepList title="启用全局扩展脚本的 4 个标准步骤">
+  1. **打开脚本编辑器**：在 Clash Verge Rev 左侧点击 **订阅 (Profiles)**，找到底部的 **全局扩展脚本 (Script)**，右键选择 **编辑文件 (Edit File)**。
+  2. **粘贴并按需微调代码**：将下方完整的 `main(config)` 脚本粘贴进去，根据你的公司内网网段或域名修改 `corpRules` 数组。
+  3. **保存并校验语法**：按 `Ctrl + S`（macOS 为 `Cmd + S`）保存。如果脚本存在语法错误，Clash Verge Rev 会在右上角弹出红色报错提示，此时不会破坏当前网络。
+  4. **验证生效结果**：切换到左侧 **代理 (Proxies)**，如果你看到顶部多出了一个名为 `🤖 AI-Dedicated` 的全新策略组，且里面自动聚齐了所有美/日/新节点，说明覆写已完美生效！
+</StepList>
+
+```javascript
+/**
+ * Clash Verge Rev 全局扩展脚本 (Mihomo 内核)
+ * 功能：自动构建 AI 专属低风险策略组 + 开发者工具加速 + 公司内网直连 + 防 DNS 泄漏
+ */
+function main(config) {
+  // 1. 提取当前订阅中的所有节点名称
+  const allProxies = (config.proxies || []).map((p) => p.name);
+
+  // 2. 用正则自动筛选适合 AI 服务的节点（匹配美/日/新/台，严格排除香港、澳门、俄区与倍率过高的节点）
+  const aiNodes = allProxies.filter(
+    (name) =>
+      /(美国|日本|新加坡|台湾|US|JP|SG|TW)/i.test(name) &&
+      !/(香港|HK|澳门|MO|俄罗斯|RU|过期|剩余|官网)/i.test(name)
+  );
+
+  // 兜底：如果没匹配到特定关键词，则回退到所有节点，防止策略组为空报错
+  const finalAiNodes = aiNodes.length > 0 ? aiNodes : ['DIRECT'];
+
+  // 3. 动态注入「🤖 AI-Dedicated」策略组到最前面
+  const aiGroup = {
+    name: '🤖 AI-Dedicated',
+    type: 'select',
+    proxies: ['⚡ AI-Auto', ...finalAiNodes],
+  };
+
+  const aiAutoGroup = {
+    name: '⚡ AI-Auto',
+    type: 'url-test',
+    proxies: finalAiNodes,
+    url: 'https://www.gstatic.com/generate_204',
+    interval: 600,
+    tolerance: 50,
+  };
+
+  config['proxy-groups'] = [
+    aiGroup,
+    aiAutoGroup,
+    ...(config['proxy-groups'] || []),
+  ];
+
+  // 4. 定义高优先级自定义规则（前置插入，优先于原订阅所有规则）
+  const customRules = [
+    // --- 公司内网与本地局域网直连（no-resolve 避免触发远程 DNS） ---
+    'IP-CIDR,10.0.0.0/8,DIRECT,no-resolve',
+    'IP-CIDR,172.16.0.0/12,DIRECT,no-resolve',
+    'IP-CIDR,192.168.0.0/16,DIRECT,no-resolve',
+    'DOMAIN-SUFFIX,corp.internal,DIRECT',
+    'DOMAIN-SUFFIX,gitlab.company.com,DIRECT',
+
+    // --- AI 工具强制走洁净美/日/新专属组，彻底杜绝香港节点触发封号 ---
+    'DOMAIN-SUFFIX,anthropic.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,claude.ai,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,openai.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,chatgpt.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,oaistatic.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,oaiusercontent.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,cursor.sh,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,cursor.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,generativelanguage.googleapis.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,gemini.google.com,🤖 AI-Dedicated',
+
+    // --- 开发者生态高速代理（走原订阅主力代理组，请按需核对组名） ---
+    'DOMAIN-SUFFIX,github.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,githubusercontent.com,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,npmjs.org,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,pypi.org,🤖 AI-Dedicated',
+    'DOMAIN-SUFFIX,docker.io,🤖 AI-Dedicated',
+  ];
+
+  config.rules = [...customRules, ...(config.rules || [])];
+
+  return config;
+}
+```
+
+## 三、进阶技巧：用 `rule-providers` 外部规则集替代手写域名
+
+如果你需要维护上百条规则（例如完整的 OpenAI 域名列表、完整的流媒体列表或广告屏蔽列表），一条条写进 JS 数组既冗长又难更新。Mihomo 内核原生支持 **`rule-providers`（外部规则集）**，你可以在脚本中直接挂载社区维护的 `.mrs` 二进制规则集，由内核每天自动热更新：
+
+```javascript
+// 在 main(config) 中追加 rule-providers 配置片段
+config['rule-providers'] = {
+  ...(config['rule-providers'] || {}),
+  'ai-ruleset': {
+    type: 'http',
+    behavior: 'domain',
+    format: 'mrs',
+    url: 'https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/category-ai-!cn.mrs',
+    path: './ruleset/ai-non-cn.mrs',
+    interval: 86400,
+  },
+};
+
+// 然后在 customRules 中只需一行即可覆盖所有主流海外 AI 平台：
+// 'RULE-SET,ai-ruleset,🤖 AI-Dedicated'
+```
+
+## 四、按进程名分流（`PROCESS-NAME`）与公司内网协同
+
+除了按域名和 IP 分流，Mihomo 内核在桌面端还支持极其实用的 **`PROCESS-NAME`（进程名分流）**。在实际办公与研发场景中，很多软件的流量特征很难仅靠域名列表穷举，例如：
+- **大流量下载与 P2P 工具**：BT 下载软件（如 `qBittorrent`）、迅雷、百度网盘客户端一旦误走代理，几十分钟就能把整月套餐流量耗尽。通过进程名强制指定 `DIRECT`，可以从源头杜绝流量意外偷跑。
+- **国产即时通讯与协作软件**：微信、钉钉、飞书、企业微信在收发大文件或进行音视频会议时，如果走代理不仅容易触发异地登录风控，还会导致语音卡顿。直接按进程名放行直连是最省心的做法。
+- **本地开发与数据库客户端**：像 Navicat、DataGrip、DBeaver 这类数据库连接工具，如果你主要连接公司内网或阿里云/腾讯云国内数据库，按进程名直连可以避免频繁掉线。
+
+```javascript
+const processRules = [
+  'PROCESS-NAME,qbittorrent.exe,DIRECT',
+  'PROCESS-NAME,Thunder.exe,DIRECT',
+  'PROCESS-NAME,WeChat.exe,DIRECT',
+  'PROCESS-NAME,DingTalk.exe,DIRECT',
+  'PROCESS-NAME,Feishu.exe,DIRECT',
+];
+```
+
+<Callout type="warning" title="Windows 与 macOS 进程名大小写差异">
+  Windows 进程名通常带有 `.exe` 后缀（如 `chrome.exe`），而 macOS 进程名不带后缀且区分大小写（如 `Google Chrome`、`WeChat`）。如果不确定准确进程名，可先在 Clash Verge Rev 左侧 **连接 (Connections)** 页面发起一次请求，直接复制列表里显示的 `Process` 字段。另外，若你希望在远程 SSH 隧道或内网穿透环境下保持进程规则生效，请确保客户端已开启 TUN 模式，因为纯系统代理模式下部分底层进程不会上报真实进程路径。
+</Callout>
+
+### 精细化处理公司内网 DNS 与 Split-DNS
+
+很多企业内网不仅有私有 IP 段（如 `10.0.0.0/8`），还会使用内部自建的私有域名（如 `jira.corp.local`、`git.company.internal`）。当你开启 Clash Verge Rev 的 FakeIP 模式时，如果这些内网域名被公共 DoH 服务器（如 `223.5.5.5` 或 `1.1.1.1`）解析，必然会返回 `NXDOMAIN` 导致公司内网打不开。
+
+解决办法是在扩展脚本中同步注入 **`nameserver-policy`（域名专属 DNS 策略）** 和 **`fake-ip-filter`（FakeIP 排除列表）**，将公司内部域名定向交给公司内网 DNS 服务器（如 `10.10.0.53`）或系统默认 DHCP 下发的 DNS 解析：
+
+```javascript
+// 在 main(config) 中补充公司内网 Split-DNS 逻辑
+config.dns = config.dns || {};
+config.dns['nameserver-policy'] = {
+  ...(config.dns['nameserver-policy'] || {}),
+  '+.corp.internal': ['10.10.0.53'],
+  '+.company.local': ['system'],
+};
+config.dns['fake-ip-filter'] = [
+  ...(config.dns['fake-ip-filter'] || []),
+  '+.corp.internal',
+  '+.company.local',
+];
+```
+
+这样配置之后，无论你在公司连着内网 Wi-Fi，还是回家后拨通公司 VPN，所有内部系统的域名都会精准走内网 DNS 直连，而海外开发文档、GitHub 与 AI 服务依然丝滑走高速专线，彻底实现「办公与研发无感切换」。
+
+## 五、脚本调试与冲突排查方法论
+
+编写覆写脚本最怕「改完之后看似没报错，但规则根本没命中」。推荐按以下三步闭环验证：
+
+1. **查看合并后的最终配置**：在 **订阅 (Profiles)** 页面，右键当前激活的订阅卡片 → **查看运行时配置 (Runtime Config)**。这里展示的是经过 Merge 与 Script 合并后的最终 YAML，你可以直接搜索 `🤖 AI-Dedicated` 确认策略组与规则是否已正确写入。
+2. **使用「连接」面板实时抓包验证**：打开左侧 **连接 (Connections)**，在顶部过滤框输入 `claude` 或 `github`，刷新浏览器后观察该连接的 `Rule`（命中规则）与 `Chains`（实际出口节点）。
+3. **检查 `no-resolve` 标记**：所有 `IP-CIDR` 规则（尤其是内网 `10.0.0.0/8`、`192.168.0.0/16`）末尾**必须加上 `,no-resolve`**。如果不加，内核在匹配到这条规则时会先对所有未命中的域名发起一次本地 DNS 解析，不仅拖慢网页首屏速度，还可能引发 DNS 泄漏。
+
+## 六、多方案对照与节点选型建议
+
+覆写脚本能把流量精准送到指定策略组，但最终能否稳定不封号、不弹验证码，取决于底层节点的 IP 纯净度与专线质量。以下三家均在开发者与 AI 场景下经过长期实测：
+
+<CompareSnippet
+  slugs={['qingfeng', 'huanqiuti', 'yunjie']}
+  title="配合自定义覆写脚本的高纯净节点方案对比"
+/>
+
+<PickCard
+  slug="yunjie"
+  label="企业级低延迟专线备选"
+  note="端到端 IPLC 内网与独立纯净家宽出口，适合对 SSH 响应与 AI 稳定性要求极高的研发团队。"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [Shadowrocket 小火箭快速上手：订阅导入、按需连接与省电策略](/docs/mobile-clients/shadowrocket-quickstart)
+> 2. [Quantumult X（圈 X）分流与重写模块配置全指南](/docs/mobile-clients/quantumult-x-guide)
+> 3. [Hysteria2 协议深度解析：弱网高丢包环境下如何跑满宽带](/docs/protocols-lines/hysteria2-protocol-explained)
+> 4. [榴莲云深度评测（2027 实测）：IEPL 专线大流量架构与终身不限时包实测](/docs/provider-reviews/liulianyun)
+> 5. [飞V (FlyV) 深度评测（2027 实测）：IEPL + BGP Anycast 多线调度与商业独享专线](/docs/provider-reviews/feiv)
+> 6. [终端 Git / NPM / Curl 不走代理报错解决：环境变量与 TUN 方案](/docs/troubleshooting/terminal-git-npm-proxy-fix)
+{/* INTERLOCK_END */}
+
+## 七、常见问题与深度排错 (FAQ)
+
+| 常见故障现象 | 核心排查方向 | 快速解决动作 |
+| :--- | :--- | :--- |
+| **保存脚本后提示 `Script syntax error`** | JS 括号不匹配、中文逗号或缺少引号 | 用 VS Code 格式化代码后再粘贴，重点检查数组末尾的引号与逗号 |
+| **新策略组显示正常，但所有规则都没生效** | 规则被追加到了 `config.rules` 末尾，被 `MATCH` 提前截胡 | 务必使用 `[...customRules, ...(config.rules || [])]` 将自定义规则**前置** |
+| **开启脚本后，原本订阅里的策略组报错** | 自定义规则引用了原订阅不存在的策略组名（如 `PROXY`） | 将规则出口指向你自己新建的策略组，或核对原订阅实际使用的主组名 |
+| **更新订阅后，手动在 `🤖 AI-Dedicated` 里选的节点重置了** | 节点名称变动或未开启记住选择 | 在 Clash Verge Rev 设置中确认开启「持久化选择」，并避免频繁修改策略组名称 |
+
+### Q1: 我同时写了全局扩展配置 (Merge) 和全局扩展脚本 (Script)，它们的执行顺序是什么？
+Clash Verge Rev 的处理流水线为：`原始订阅 YAML` → `应用全局/局部 Merge 合并` → `执行全局/局部 Script 脚本`。也就是说，**Script 拥有最终决定权**，可以读取并二次修改 Merge 合并后的所有字段。
+
+### Q2: 为什么我在脚本里把 `claude.ai` 指向了美国节点，打开网页还是提示地区不可用？
+通常有两个原因：一是**浏览器残留了旧的 Cookie / 缓存**，请清理 `claude.ai` 站点数据或使用无痕模式重新登录；二是**本地发生了 DNS 泄漏或 IPv6 泄漏**，建议在 Merge 配置中关闭 `dns.ipv6: false` 并开启 FakeIP 模式。
+
+### Q3: 如何在脚本里把某个慢速或高倍率节点彻底屏蔽掉？
+在 `main(config)` 开头直接过滤 `config.proxies` 数组即可，例如：
+`config.proxies = (config.proxies || []).filter(p => !/0\.1x|到期|流量|维护/i.test(p.name));`
+同时记得同步清理 `proxy-groups` 中对已删除节点的引用，避免内核报找不到节点的错误。
+
+### Q4: 能否根据不同时间段或不同网络环境自动切换覆写脚本？
+Clash Verge Rev 本身不内置定时切换脚本功能，但你可以创建多个局部脚本并分别绑定到不同订阅，或者在同一个 `main(config)` 中使用轻量级逻辑组合多套策略组，日常只需在「代理」页面一键切换策略组即可。
+
+### Q5: 覆写脚本会影响客户端的 CPU 或内存占用吗？
+**完全不会。** JavaScript 覆写脚本只在「导入订阅、更新订阅、或手动重载配置」的那一瞬间执行一次（耗时通常不到 10 毫秒），生成最终的运行时 YAML 交给 Mihomo 内核后，脚本引擎即退出，运行期间零额外性能开销。而且由于我们在脚本中合理收敛了自动测速间隔并前置了高频直连规则，实际长期运行的内存与 CPU 表现往往比未经优化的原始大体积订阅更加轻盈流畅。

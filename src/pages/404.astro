@@ -1,0 +1,45 @@
+---
+import '../styles/global.css';
+import DocsTopBar from '../components/DocsTopBar.astro';
+---
+
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>页面未找到 | ProxyDocs</title>
+  </head>
+  <body class="min-h-screen bg-[var(--color-canvas)] text-[var(--color-ink)] antialiased">
+    <DocsTopBar />
+    <main class="mx-auto flex max-w-xl flex-col items-center justify-center px-4 py-24 text-center">
+      <span class="num-mono rounded-full bg-[var(--color-accent-soft)] px-3 py-1 text-xs font-bold text-[var(--color-accent)]">
+        404
+      </span>
+      <h1 class="mt-4 text-2xl font-bold text-[var(--color-ink)]">当前页面不存在</h1>
+      <p class="mt-2 text-sm text-[var(--color-ink-secondary)]">
+        可能是旧标签页缓存了失效路径，点击下方按钮即可回到知识库首页浏览全部 30 篇文档。
+      </p>
+      <div class="mt-6 flex items-center gap-3">
+        <a
+          href="/"
+          class="rounded-lg bg-[var(--color-accent)] px-4 py-2 text-sm font-semibold text-white no-underline transition-colors hover:bg-[var(--color-accent-hover)]"
+        >
+          返回知识库首页
+        </a>
+        <a
+          href="/docs/buying-guide/2027-airport-selection-guide"
+          class="rounded-lg border border-[var(--color-border-warm)] bg-[var(--color-surface)] px-4 py-2 text-sm font-medium text-[var(--color-ink)] no-underline transition-colors hover:border-[var(--color-border-strong)]"
+        >
+          查看 2027 选购总纲
+        </a>
+      </div>
+    </main>
+
+    <script is:inline>
+      if (window.location.pathname === '/docs/undefined') {
+        window.location.replace('/');
+      }
+    </script>
+  </body>
+</html>

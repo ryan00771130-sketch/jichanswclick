@@ -1,0 +1,164 @@
+---
+import type { MarkdownHeading } from 'astro';
+import { getProvidersBySlugs, getTopProviders } from '../data/providers';
+
+export interface Props {
+  headings?: MarkdownHeading[];
+  recommendedSlugs?: string[];
+}
+
+const { headings = [], recommendedSlugs = ['shenxing-jiasu', 'dalaoyun', 'huanqiuti'] } = Astro.props;
+
+// 仅提取 H2 与 H3 渲染本页大纲
+const tocHeadings = headings.filter((h) => h.depth === 2 || h.depth === 3);
+
+// 动态从 providers.ts 获取本篇适配 Top 3 方案（全站强制置顶 01 神行加速，去重后补齐本篇推荐）
+const picked = getProvidersBySlugs(['shenxing-jiasu', ...recommendedSlugs]);
+const topThree = picked.length > 0 ? picked.slice(0, 3) : getTopProviders(3);
+---
+
+<aside
+  aria-label="本页目录与推荐方案"
+  class="docs-scroll sticky top-14 hidden h-[calc(100vh-3.5rem)] w-72 shrink-0 overflow-y-auto border-l border-[#E7E5E4] bg-white px-5 py-6 xl:block"
+>
+  <div class="flex min-h-full flex-col justify-between">
+  <!-- 上半部分：本页目录 (On This Page) -->
+  <div>
+    <h2 class="mb-3 text-[11px] font-semibold uppercase tracking-wider text-[#78716C]">
+      本页目录 (On This Page)
+    </h2>
+
+    {tocHeadings.length > 0 ? (
+      <nav aria-label="本页章节大纲">
+        <ul id="toc-outline-list" class="space-y-1 border-l border-[#E7E5E4]">
+          {tocHeadings.map((heading) => (
+            <li>
+              <a
+                href={`#${heading.slug}`}
+                data-toc-link={heading.slug}
+                class:list={[
+                  'block break-words border-l-2 border-transparent py-1 text-[12.5px] leading-snug text-[#57534E] transition hover:text-[#1C1917] line-clamp-2',
+                  heading.depth === 2 ? 'pl-3' : 'pl-5 text-[12px] text-[#78716C]',
+                ]}
+              >
+                {heading.text}
+              </a>
+            </li>
+          ))}
+        </ul>
+      </nav>
+    ) : (
+      <p class="text-xs text-[#78716C]">本页无二级章节目录</p>
+    )}
+  </div>
+
+  <!-- 下半部分：高转化粘性挂件（本篇教程实测适配 Top 3 方案） -->
+  <div class="mt-8 border-t border-[#E7E5E4] pt-5">
+    <div class="mb-3 flex items-center justify-between">
+      <span class="text-[11px] font-semibold uppercase tracking-wider text-[#1C1917]">
+        本篇实测适配 Top 3
+      </span>
+      <span class="inline-flex items-center gap-1 rounded-full bg-[#ECFDF5] px-1.5 py-0.5 text-[10px] font-medium text-[#059669]">
+        <span class="h-1.5 w-1.5 rounded-full bg-[#059669]"></span>
+        实测可用
+      </span>
+    </div>
+
+    <div class="space-y-2.5">
+      {topThree.map((provider, idx) => (
+        <div class="rounded-lg border border-[#E7E5E4] bg-[#FAF9F5] p-3 transition hover:border-[#EA580C]/45">
+          <div class="flex items-start justify-between gap-1.5">
+            <div class="min-w-0">
+              <div class="flex items-center gap-1.5">
+                <span class="num-mono text-[10px] font-semibold text-[#EA580C]">0{idx + 1}</span>
+                <span class="truncate text-[13px] font-semibold text-[#1C1917]">
+                  {provider.name.split(' ')[0]}
+                </span>
+              </div>
+              <p class="mt-0.5 truncate text-[11px] text-[#57534E]">
+                {provider.lineType} · {provider.protocols.slice(0, 2).join('/')}
+              </p>
+            </div>
+            <div class="shrink-0 text-right">
+              <div class="num-mono text-[13px] font-bold text-[#1C1917]">
+                ¥{provider.entryPlan.monthlyPrice}
+              </div>
+              <div class="text-[10px] text-[#78716C]">/月起</div>
+            </div>
+          </div>
+
+          <div class="mt-2.5 flex items-center gap-1.5">
+            {provider.couponCode ? (
+              <button
+                type="button"
+                data-copy-coupon={provider.couponCode}
+                title={`点击复制优惠码：${provider.couponCode}（${provider.couponNote}）`}
+                class="num-mono flex-1 truncate rounded border border-[#E7E5E4] bg-[#FFFFFF] px-2 py-1 text-center text-[11px] font-medium text-[#57534E] transition hover:border-[#EA580C] hover:text-[#EA580C]"
+              >
+                码: {provider.couponCode}
+              </button>
+            ) : (
+              <span class="flex-1 truncate rounded border border-[#E7E5E4] bg-[#FFFFFF] px-2 py-1 text-center text-[11px] text-[#78716C]">
+                {provider.couponNote}
+              </span>
+            )}
+
+            <a
+              href={`/go/${provider.slug}`}
+              target="_blank"
+              rel="noopener noreferrer nofollow"
+              class="shrink-0 rounded bg-[#EA580C] px-2.5 py-1 text-[11px] font-medium !text-[#FFFFFF] !no-underline transition hover:bg-[#C2410C]"
+            >
+              官网
+            </a>
+          </div>
+        </div>
+      ))}
+    </div>
+  </div>
+  </div>
+</aside>
+
+<!-- 原生 IntersectionObserver 滚动监听自动高亮当前 H2/H3 -->
+<script is:inline>
+  (function () {
+    const links = Array.from(document.querySelectorAll('[data-toc-link]'));
+    if (links.length === 0) return;
+
+    const linkMap = new Map(links.map((el) => [el.getAttribute('data-toc-link'), el]));
+    const headings = Array.from(document.querySelectorAll('.docs-prose h2[id], .docs-prose h3[id]'));
+    if (headings.length === 0) return;
+
+    let activeId = null;
+
+    function setActive(id) {
+      if (!id || id === activeId) return;
+      activeId = id;
+      links.forEach((el) => {
+        el.classList.remove('!border-[#EA580C]', '!text-[#EA580C]', 'font-medium');
+      });
+      const current = linkMap.get(id);
+      if (current) {
+        current.classList.add('!border-[#EA580C]', '!text-[#EA580C]', 'font-medium');
+      }
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const visible = entries
+          .filter((e) => e.isIntersecting)
+          .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+        if (visible.length > 0) {
+          setActive(visible[0].target.id);
+        }
+      },
+      {
+        rootMargin: '-64px 0px -72% 0px',
+        threshold: 0,
+      }
+    );
+
+    headings.forEach((h) => observer.observe(h));
+    setActive(headings[0].id);
+  })();
+</script>

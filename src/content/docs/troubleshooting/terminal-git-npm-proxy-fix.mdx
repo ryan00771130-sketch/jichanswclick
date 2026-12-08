@@ -1,0 +1,210 @@
+---
+title: '终端 Git / NPM / Curl 不走代理报错解决：环境变量与 TUN 方案'
+description: '解决命令行 git clone 超时、npm install 卡死与 curl 连接失败问题，提供 PowerShell / Bash 代理配置与 TUN 一键接管。'
+category: 'troubleshooting'
+order: 4
+updatedAt: '2026-12-08'
+readingTime: '15 分钟'
+clients: ['Clash Verge Rev', 'v2rayN', 'Windows', 'macOS']
+recommendedSlugs: ['qingfeng', 'yunjie', 'xinglian']
+schemaType: 'HowTo'
+keywords: ['git clone 超时', '终端代理', 'PowerShell 代理', 'npm 代理']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+
+对于开发者而言，最经典的割裂体验莫过于：Chrome 浏览器已经能秒开 GitHub、Stack Overflow 和 HuggingFace，但一回到终端（PowerShell、CMD、iTerm2 或 VS Code 集成终端），执行 `git clone`、`npm install`、`pip install` 或 `curl` 却立刻卡死，随后甩出一连串 `Failed to connect to github.com port 443: Timed out` 或 `ETIMEDOUT`。
+
+原因非常直接：**操作系统的「系统代理（System Proxy）」仅对浏览器及遵循系统代理 API 的桌面应用生效；而绝大多数命令行工具（CLI）默认根本不读取系统代理设置**，它们会直接尝试裸连目标服务器，从而撞墙超时。本文将为你提供从临时环境变量、工具级精准配置到 TUN 虚拟网卡全自动接管的完整解决方案。
+
+<Callout type="tip" title="先确认你的客户端真实混合监听端口">
+  不同代理客户端的默认本地端口并不一致：新版 `Clash Verge Rev` 默认混合端口（Mixed Port）为 **`7897`**；老版 Clash 为 `7890`；`v2rayN` 默认 HTTP 端口为 `10809`、SOCKS5 端口为 `10808`。在复制下方任何命令前，请先在客户端主界面核对当前实际监听的端口号。
+</Callout>
+
+## 一、常见终端工具不走代理报错速查表
+
+不同开发工具在未正确配置代理时，报错风格各不相同，对照下表可快速确认是否属于终端代理缺失或端口填错：
+
+| 开发工具 | 典型超时/连接报错信息 | 常见原因 | 推荐修复方案 |
+| :--- | :--- | :--- | :--- |
+| **Git (HTTPS)** | `fatal: unable to access 'https://github.com/...': Failed to connect to github.com port 443` | 未设置 Git HTTP 代理，且未开 TUN 模式 | 配置 `git config --global http.proxy` 或开启 TUN |
+| **Git (SSH)** | `ssh: connect to host github.com port 22: Connection timed out` | SSH 协议完全忽略 `HTTP_PROXY` 环境变量，且 22 端口被阻断 | 改用 443 端口 `ssh.github.com` + `ProxyCommand`，或开启 TUN |
+| **NPM / Yarn / pnpm** | `npm ERR! network request to https://registry.npmjs.org/... failed, reason: connect ETIMEDOUT` | Node.js 默认不读系统代理，且 `npm` 可能有残留旧代理配置 | 注入环境变量、配置 `npm config set proxy` 或开启 TUN |
+| **Python / pip** | `ProxyError('Cannot connect to proxy.')` 或 `ReadTimeoutError` | 环境变量指向了已关闭的旧端口，或未配置代理 | 检查 `HTTPS_PROXY` 端口是否与客户端一致 |
+| **Curl / Wget** | `curl: (28) Failed to connect to ... after 21000 ms` | 未传入 `-x` 参数且未设置环境变量 | 注入终端环境变量或开启 TUN 模式 |
+| **Docker / WSL2** | `Error response from daemon: Get "https://registry-1.docker.io/v2/": net/http: TLS handshake timeout` | Docker Daemon 与 WSL2 虚拟机运行在独立网络命名空间 | 开启 Clash「允许局域网连接」并配置 Docker/WSL2 镜像代理 |
+
+## 二、方案一：临时注入终端代理环境变量（即开即用，无副作用）
+
+如果你只想在当前终端窗口临时走代理，关闭窗口后自动恢复直连，注入环境变量是最干净的做法（以下均以 `Clash Verge Rev` 默认端口 `7897` 为例）：
+
+### 1. Windows PowerShell（推荐）
+
+```powershell
+# 为当前 PowerShell 会话设置 HTTP / HTTPS / ALL 代理
+$env:HTTP_PROXY="http://127.0.0.1:7897"
+$env:HTTPS_PROXY="http://127.0.0.1:7897"
+$env:ALL_PROXY="socks5://127.0.0.1:7897"
+
+# 立即验证终端是否已成功走代理（正常应返回代理节点所在地的公网 IP）
+curl.exe -s https://api.ipify.org
+```
+
+若想在当前会话中取消代理，执行：
+```powershell
+Remove-Item Env:HTTP_PROXY, Env:HTTPS_PROXY, Env:ALL_PROXY -ErrorAction SilentlyContinue
+```
+
+### 2. macOS / Linux（Bash / Zsh）
+
+```bash
+# 为当前 Shell 会话设置代理环境变量
+export http_proxy="http://127.0.0.1:7897"
+export https_proxy="http://127.0.0.1:7897"
+export all_proxy="socks5://127.0.0.1:7897"
+
+# 立即验证出口 IP
+curl -s https://api.ipify.org
+```
+
+为了不用每次手敲，你可以在 `~/.zshrc` 或 `~/.bashrc` 中加入快捷别名：
+```bash
+alias proxy='export http_proxy=http://127.0.0.1:7897 https_proxy=http://127.0.0.1:7897 all_proxy=socks5://127.0.0.1:7897; echo "Proxy ON"'
+alias unproxy='unset http_proxy https_proxy all_proxy; echo "Proxy OFF"'
+```
+
+## 三、方案二：直接开启客户端 TUN 模式（一劳永逸，强烈推荐）
+
+手动维护环境变量虽然灵活，但面对 **Git SSH、Go Modules、Rust Cargo、Docker Desktop、Python 虚拟环境、IDE 后台插件下载** 等五花八门的工具时，逐一配置代理极其繁琐。
+
+最现代、最省心的终极解法是直接开启客户端的 **TUN 虚拟网卡模式**：
+
+<StepList title="在 Clash Verge Rev 中开启 TUN 模式接管全终端">
+  1. **安装系统服务模式（Service Mode）**：打开 Clash Verge Rev，进入左侧「设置」，找到「服务模式」并点击右侧的盾牌图标完成安装（Windows 会弹出 UAC 管理员授权，macOS 需输入开机密码）。
+  2. **开启 TUN 模式开关**：服务模式变为绿色可用状态后，直接打开「TUN 模式」开关，确保模式保持在「规则（Rule）」。
+  3. **清理冲突的残留环境变量**：如果你之前在系统环境变量或 `.gitconfig` 中写死过旧代理端口，请务必清理掉，避免客户端关闭后终端彻底断网。
+  4. **终端直连验证**：无需设置任何 `HTTP_PROXY`，直接在终端运行 `curl -I https://www.google.com` 或 `git ls-remote https://github.com/torvalds/linux.git`，秒级返回响应即表示全系统终端接管成功。
+</StepList>
+
+## 四、工具级专项配置：Git SSH、NPM 与 WSL2 疑难杂症
+
+即便不使用 TUN 模式，针对开发者最常用的三个高频工具，也可以通过精准配置彻底打通代理。
+
+### 1. Git HTTPS 与 Git SSH 专项打通
+
+仅针对 GitHub 走代理（不影响公司内网 GitLab 或 Gitee 仓库）是最佳实践：
+
+```bash
+# 仅对 github.com 启用 HTTPS 代理（精准分流，不误伤内网仓库）
+git config --global http.https://github.com.proxy http://127.0.0.1:7897
+
+# 如果不再需要，随时用以下命令撤销
+git config --global --unset http.https://github.com.proxy
+```
+
+对于使用 `git@github.com:user/repo.git` 的 **SSH 协议**，在 `~/.ssh/config` 文件末尾添加以下配置（通过 443 端口走代理隧道，完美绕过 22 端口封锁）：
+
+```sshconfig
+Host github.com
+  Hostname ssh.github.com
+  Port 443
+  User git
+  # macOS / Linux 使用 nc：
+  ProxyCommand nc -X 5 -x 127.0.0.1:7897 %h %p
+  # Windows (Git Bash 自带 connect.exe) 请注释上一行并取消注释下一行：
+  # ProxyCommand connect -S 127.0.0.1:7897 %h %p
+```
+
+### 2. NPM / pnpm 代理配置与清理
+
+```bash
+# 为 npm 设置代理
+npm config set proxy http://127.0.0.1:7897
+npm config set https-proxy http://127.0.0.1:7897
+
+# 排查 npm 卡死时，务必检查是否残留了失效的旧代理配置
+npm config list
+# 彻底清除 npm 代理（配合 TUN 模式时推荐清除）
+npm config delete proxy
+npm config delete https-proxy
+```
+
+### 3. Windows WSL2 访问宿主机代理
+
+Windows 11（22H2 及以上）用户，最简单的做法是在 Windows 用户目录 `C:\Users\<你的用户名>\.wslconfig` 中开启镜像网络模式，让 WSL2 直接共享宿主机的 `127.0.0.1` 与 TUN 网卡：
+
+```ini
+[wsl2]
+networkingMode=mirrored
+autoProxy=true
+```
+保存后在 PowerShell 中执行 `wsl --shutdown` 重启 WSL2，即可无缝继承宿主机代理，彻底告别手动查宿主机 IP 的麻烦。
+
+### 4. Python (pip / uv / conda) 与 Docker 拉取镜像专项配置
+除了 Git 和 NPM，后端与 AI 开发者最常遇到的还有 Python 依赖安装超时以及 Docker Hub 镜像拉取失败。针对这两类工具，建议按以下方式处理：
+- **Python pip 与 uv**：`pip` 和新一代包管理器 `uv` 均原生支持读取当前终端会话的 `HTTPS_PROXY` 环境变量。如果不想开启 TUN，只需先执行本文第二节的临时环境变量注入，再运行 `pip install` 或 `uv sync` 即可秒速拉取 PyPI 与 HuggingFace 模型权重。若在公司内网环境中需要同时访问私有 PyPI 源，务必搭配 `NO_PROXY="localhost,127.0.0.1,pypi.mycompany.com"`，防止内网私有包请求被错误发往海外代理节点。
+- **Docker Desktop（Windows / macOS）**：Docker 引擎运行在独立的后台守护进程与轻量虚拟机中，它既不读取你当前终端的 `export https_proxy`，有时也会绕过普通系统代理。最稳妥的配置路径是打开 Docker Desktop 的「Settings → Resources → Proxies」，开启「Manual proxy configuration」，在 Web Server (HTTP) 与 Secure Web Server (HTTPS) 中均填入 `http://127.0.0.1:7897`（注意同时在 Clash Verge Rev 设置中打开「允许局域网连接」），点击「Apply & Restart」重启引擎后，执行 `docker pull` 即可彻底告别 `TLS handshake timeout`。
+- **Go Modules 与 Rust Cargo**：Go 语言拉取 `proxy.golang.org` 以及 Rust 的 `crates.io` 同样遵循 `HTTPS_PROXY` 环境变量。在拉取大型开源项目依赖树时，如果遇到频繁断流，建议直接开启 Clash Verge Rev 的 TUN 模式并选择低延迟的日本或新加坡专线节点，能将依赖解析与下载总耗时缩短数倍。
+
+## 五、终端代理排障心法：如何一眼判断流量到底走了哪条路
+
+当你配置完代理或开启 TUN 模式后，如果终端依然报错，不要盲目重启电脑，按以下三个维度逐一核对即可在 30 秒内定位问题：
+1. **检查环境变量残留**：在 PowerShell 中运行 `Get-ChildItem Env: | Where-Object { $_.Name -match "PROXY" }`，或在 Bash/Zsh 中运行 `env | grep -i proxy`。很多时候报错是因为你在某个配置文件（如 `~/.zshrc`、`.gitconfig` 或 `.npmrc`）中遗留了半年前早已停用的旧端口号，导致新配置被旧规则覆盖。
+2. **区分协议层级**：`HTTP_PROXY` 仅对 HTTP/HTTPS 协议生效，对 `ping`（ICMP 协议）和原生 `ssh`（TCP 22 端口）完全无效。因此千万不要用 `ping github.com` 来测试终端代理是否生效，正确的验证命令永远是 `curl.exe -I https://github.com` 或 `curl -s https://api.ipify.org`。
+3. **观察客户端实时连接日志**：打开 Clash Verge Rev 的「连接」或「日志」面板，在终端敲下 `git clone` 的瞬间观察面板中是否出现了 `github.com` 的请求记录。如果面板里根本没有出现任何记录，说明终端流量压根没进客户端；如果出现了记录但显示 `connect error`，则说明终端已经成功走代理，问题出在所选节点本身，切换节点即可解决。
+
+<Callout type="error" title="切勿把代理端口写死到 Windows 系统全局环境变量中">
+  很多旧教程会教你去「控制面板 → 高级系统设置 → 环境变量」里永久添加 `HTTP_PROXY=http://127.0.0.1:7897`。这是一个非常危险的习惯：一旦你哪天关闭了代理客户端，或者重启电脑还没来得及打开 Clash，你系统里所有的命令行、Python 脚本、IDE 插件甚至部分本地开发服务都会因为连不上 `127.0.0.1:7897` 而全部报错崩溃。**要么用临时会话注入，要么直接开 TUN 模式。**
+</Callout>
+
+## 六、开发者终端专线推荐
+
+终端开发对线路的要求与普通刷网页截然不同：`git clone` 大型仓库需要高单线程吞吐，`npm/pip` 需要极低的并发握手延迟，而 `SSH` 与远程容器开发则要求长连接数小时不断流。如果你需要专为研发工作流优化的稳定专线，可以参考以下实测方案：
+
+<PickCard
+  slug="qingfeng"
+  label="开发者终端专线推荐"
+  note="针对 GitHub、npm、PyPI 与 SSH 长连接稳定优化，配合 TUN 模式零中断。"
+/>
+
+<CompareSnippet
+  slugs={['qingfeng', 'yunjie', 'xinglian']}
+  title="开发者终端与代码仓库高速专线对比"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [开启代理后国内网站变慢或无法打开？分流模式与规则修复指南](/docs/troubleshooting/domestic-sites-slow-fix)
+> 2. [ChatGPT 降智与 Claude 封号风控解决指南：纯净落地分流配置](/docs/ai-streaming/claude-chatgpt-clean-ip-guide)
+> 3. [2027 新手避坑与节点选购总纲：如何一眼分辨真专线与伪中转](/docs/buying-guide/2027-airport-selection-guide)
+> 4. [v2rayN 7.x Windows 安装与 Xray/sing-box 双内核切换教程](/docs/desktop-clients/v2rayn-windows-guide)
+> 5. [Loon iOS 客户端上手教程：插件生态与自动化节点优选](/docs/mobile-clients/loon-ios-guide)
+> 6. [榴莲云深度评测（2027 实测）：IEPL 专线大流量架构与终身不限时包实测](/docs/provider-reviews/liulianyun)
+{/* INTERLOCK_END */}
+
+## 七、常见问题解答（FAQ）
+
+### Q1: 为什么我在 PowerShell 里运行 `curl https://google.com` 依然报错，但 `curl.exe` 却能通？
+在 Windows PowerShell 5.1 中，直接输入 `curl` 实际上是 `Invoke-WebRequest` 的内置别名，它的参数语法和代理读取机制与真正的 GNU `curl` 完全不同。在 PowerShell 中进行网络诊断或测试代理时，**请务必显式输入 `curl.exe`**。
+
+### Q2: 开启了 Clash Verge Rev 的 TUN 模式，为什么 `git clone` 依然超时？
+请排查两个常见原因：第一，检查你之前是否手动执行过 `git config --global http.proxy` 指向了一个已经失效的旧端口（如 `7890`），Git 会优先走写死的错误端口而绕过 TUN，运行 `git config --global --list` 检查并清理即可；第二，检查是否使用的是 `git@github.com`（SSH 22 端口），部分机场节点出于安全风控默认屏蔽了出站 22 端口，按本文第四节将 SSH 改为 443 端口（`ssh.github.com`）即可秒通。
+
+### Q3: 为什么我设置了 `HTTP_PROXY` 后，执行 `npm install` 报 `UNABLE_TO_VERIFY_LEAF_SIGNATURE` 或 SSL 证书错误？
+这通常不是代理本身的问题，而是你把 `https-proxy` 错误地写成了 `https://127.0.0.1:7897`（注意多了个 `s`）。本地代理客户端监听的是明文 HTTP 代理协议，**无论是 `HTTP_PROXY` 还是 `HTTPS_PROXY`，等号右边都必须写 `http://127.0.0.1:7897`**，绝对不能写成 `https://`。
+
+### Q4: 开启 TUN 模式后，本地启动的 `localhost:3000` 或 `127.0.0.1:8080` 开发服务器会受影响吗？
+不会。正常的回环地址（`127.0.0.0/8`、`::1`）在操作系统路由表层优先级最高，根本不会进入 TUN 虚拟网卡。如果你发现本地开发服务受影响，通常是因为你在环境变量里写了 `HTTP_PROXY` 却没有配 `NO_PROXY="localhost,127.0.0.1,::1"`，导致 Node.js / Python 请求本机 API 时被错误发给了代理端口。
+
+### Q5: 如何在不开启 TUN 模式的情况下，让 VS Code / Cursor 的 AI 插件与扩展市场流畅连接？
+打开 VS Code / Cursor 设置（`Ctrl + ,`），搜索 `http.proxy`，在输入框中填入 `http://127.0.0.1:7897`，同时将下方的 `Http: Proxy Support` 设为 `on` 或 `override`。如果使用 Claude / Copilot 等插件遇到流式输出卡顿，依然建议直接开启 TUN 模式以获得最底层的网络接管体验。
+
+### Q6: 为什么我在国内服务器上通过 SSH 远程连接后，在远端终端里执行 `git clone` 依然很慢？
+因为你的代理客户端运行在**本地电脑**上，而在 SSH 远程服务器里敲下的命令是在**远端服务器的网络环境**中执行的，它天然无法直接使用你本地电脑的 `127.0.0.1:7897` 代理端口。如果你需要让远端内网服务器临时借用本地电脑的代理来拉取 GitHub 代码或下载依赖，可以使用 SSH 远程端口转发功能：连接服务器时加上 `-R 7897:127.0.0.1:7897` 参数，登录成功后在远端终端执行 `export https_proxy=http://127.0.0.1:7897`，即可安全地将远端流量通过加密 SSH 隧道转发回本地代理客户端出站，操作完毕退出 SSH 后隧道自动销毁，既安全又不会污染服务器原有网络配置。
+
+### Q7: 为什么配置了 `NO_PROXY` 后，某些脚本请求公司内网接口还是走了代理？
+这是因为不同编程语言和命令行工具对 `NO_PROXY` 环境变量的解析规范并不统一。例如部分旧版 Python 库或 Node.js 脚本只认小写的 `no_proxy`，且不支持 `*.corp.com` 这种带星号的通配符写法，只支持 `.corp.com` 前导点写法。为了最大程度兼容所有工具，建议同时设置大写 `NO_PROXY` 与小写 `no_proxy`，并把 `localhost,127.0.0.1,::1` 以及不带星号的域名后缀全部写全；如果依然存在兼容问题，直接关闭手动环境变量并改用客户端 TUN 模式配合规则分流是最彻底的解决办法。

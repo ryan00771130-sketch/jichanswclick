@@ -1,0 +1,221 @@
+---
+title: 'Gemini / Cursor / GitHub Copilot AI 编程工具网络配置指南'
+description: '解决 Cursor 提示地区不支持、Gemini 无法访问与 Copilot 补全超时问题，提供专属 IDE 分流规则。'
+category: 'ai-streaming'
+order: 2
+updatedAt: '2026-12-08'
+readingTime: '14 分钟'
+clients: ['Clash Verge Rev', 'Stash', 'sing-box']
+recommendedSlugs: ['qingfeng', 'taikong', 'huanqiuti']
+schemaType: 'HowTo'
+keywords: ['Cursor 代理', 'Gemini 解锁', 'GitHub Copilot 超时', 'AI 编程网络']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+
+对于现代开发者而言，Cursor、Windsurf、GitHub Copilot 以及 Google Gemini Code Assist 已经深度融入日常编码工作流。但与普通网页聊天不同，AI 编程工具在 IDE 后台同时维持着 **HTTP/2 长连接、gRPC 双向流、SSE 流式补全以及代码索引同步**，对代理网络的**协议兼容性、连接持久性与地区合规性**要求远高于浏览器冲浪。
+
+本指南系统梳理 IDE 类 AI 工具常见的断流、超时与地区拦截根因，提供覆盖 Cursor / Windsurf / Copilot / Gemini 的完整分流规则与本地代理调优方案。
+
+<Callout type="tip" title="固定美国或日本纯净节点，彻底关闭自动频繁切换">
+  在 IDE 内进行多轮 Agent 代码生成或 Composer 跨文件重构时，如果代理策略组在后台频繁切换不同国家节点，极易触发底层 HTTP/2 连接重置（Connection Reset）或 AI 服务商风控拦截。务必为 AI 编程域名建立独立的手动固定策略组。
+</Callout>
+
+## 一、IDE AI 编程工具的三大典型网络故障与根因
+
+在排查 AI 编程工具报错前，先分清问题是出在“代理未接管”、“地区不合规”还是“协议被降级”：
+
+### 1. Cursor / Windsurf 提示地区不支持或 Agent 卡死在 Generating
+
+Cursor 的底层请求分为两类：一类是发往 `api2.cursor.sh`、`api3.cursor.sh` 的代码补全与 Agent 调度流，另一类是透传至 Anthropic / OpenAI / Google 后端的模型推理请求。常见故障原因包括：
+
+- **香港节点导致模型后端拒服**：即便你能登录 Cursor 账号，只要出口落在香港，调用 Claude 3.7/4 或 Gemini 模型时就会直接返回 `Model not available in your region` 或长时间转圈。
+- **HTTP/2 代理握手异常**：Cursor 默认强依赖 HTTP/2 与双向流传输，而部分老旧的本地 HTTP 代理端口或开启了 MITM 解密的软件会导致流式响应被缓冲或直接中断。
+
+### 2. Google Gemini / AI Studio 提示地区不可用或重定向至帮助页
+
+Google 对 Gemini（含 `gemini.google.com`、`aistudio.google.com`、`generativelanguage.googleapis.com`）的地区校验极其严格，不仅检查当前 IP 的 GeoIP 归属，还会关联检查 **Google 账号的地区设置** 与 **IPv6 出口**。很多用户明明挂了美国节点，却因为本地宽带开启了 IPv6 且代理未接管 IPv6 流量，导致请求经由国内 IPv6 直连 Google 服务器而被瞬间拦截。
+
+### 3. GitHub Copilot 补全延迟极高或频繁报 `ETIMEDOUT`
+
+GitHub Copilot 的代码补全接口（`copilot-proxy.githubusercontent.com` 与 `api.githubcopilot.com`）对**首包延迟（TTFB）**极为敏感。如果代理节点晚高峰丢包率超过 2%，或者 IDE 自身未正确继承系统代理环境变量，就会表现为敲完代码 5 秒后才弹出灰色补全建议，甚至直接断开重连。
+
+## 二、IDE 网络环境与协议兼容性自检清单
+
+在修改规则前，请按以下清单逐项核对你的本机开发网络环境：
+
+- [ ] **已开启客户端 TUN 模式**：Electron 架构的 IDE（Cursor、VS Code、Windsurf）及其拉起的子进程（Language Server、Node/Python 扩展宿主）经常忽略系统 HTTP 代理，开启 **TUN 模式** 是最稳妥的全局接管方式。
+- [ ] **已关闭 IDE 内置冲突代理**：若已开启 TUN 模式，建议将 Cursor / VS Code 设置中的 `http.proxy` 留空，避免出现“系统 TUN + 应用层 HTTP 代理”双重嵌套导致的握手超时。
+- [ ] **Cursor HTTP/2 降级开关测试**：若在特定网络环境下 Cursor Agent 频繁报 `Connection failed`，可在 Cursor 设置中搜索 `Disable HTTP/2`（开启后回退至 HTTP/1.1）进行对比排查。
+- [ ] **已禁用或完整接管 IPv6**：确保 `generativelanguage.googleapis.com` 不会通过本地 IPv6 泄漏直连。
+- [ ] **终端环境变量同步**：如果你在 IDE 内置终端中同时使用 Claude Code、Gemini CLI 或 Aider 等命令行编程工具，确认 `HTTP_PROXY`、`HTTPS_PROXY`、`ALL_PROXY` 已正确指向本地代理端口（或完全交由 TUN 模式接管）。
+
+## 三、Clash Verge Rev / Stash 专属 IDE 编程分流规则
+
+将以下配置加入你的 Mihomo / Clash 覆写规则中。该规则集将 Cursor、Windsurf、GitHub Copilot 与 Google Gemini 的核心 API、鉴权与静态域名统一归入 `AI-Dev` 手动策略组，确保所有编程流量锁定在低延迟的美西、日本或新加坡纯净节点：
+
+```yaml
+proxy-groups:
+  - name: AI-Dev
+    type: select
+    proxies:
+      - 🇯🇵 日本-专线纯净-01
+      - 🇸🇬 新加坡-专线纯净-01
+      - 🇺🇸 美国-美西低延迟-01
+
+rules:
+  # --- Cursor & Windsurf 核心域名 ---
+  - DOMAIN-SUFFIX,cursor.sh,AI-Dev
+  - DOMAIN-SUFFIX,cursor.com,AI-Dev
+  - DOMAIN-SUFFIX,cursorapi.com,AI-Dev
+  - DOMAIN-SUFFIX,codeium.com,AI-Dev
+  - DOMAIN-SUFFIX,windsurf.com,AI-Dev
+
+  # --- Google Gemini & AI Studio ---
+  - DOMAIN-SUFFIX,gemini.google.com,AI-Dev
+  - DOMAIN-SUFFIX,aistudio.google.com,AI-Dev
+  - DOMAIN-SUFFIX,makersuite.google.com,AI-Dev
+  - DOMAIN-SUFFIX,generativelanguage.googleapis.com,AI-Dev
+  - DOMAIN-SUFFIX,alkalimakersuite-pa.clients6.google.com,AI-Dev
+  - DOMAIN-SUFFIX,proactivebackend-pa.googleapis.com,AI-Dev
+  - DOMAIN-SUFFIX,geller-pa.googleapis.com,AI-Dev
+
+  # --- GitHub Copilot 专属接口 ---
+  - DOMAIN-SUFFIX,githubcopilot.com,AI-Dev
+  - DOMAIN-SUFFIX,copilot.github.com,AI-Dev
+  - DOMAIN,copilot-proxy.githubusercontent.com,AI-Dev
+  - DOMAIN,default.exp-tas.com,AI-Dev
+
+  # --- 底层大模型直连域名（供 BYOK 自定义 API Key 使用） ---
+  - DOMAIN-SUFFIX,api.anthropic.com,AI-Dev
+  - DOMAIN-SUFFIX,api.openai.com,AI-Dev
+  - DOMAIN-SUFFIX,openrouter.ai,AI-Dev
+```
+
+## 四、sing-box 开发者 JSON 分流与进程级接管配置
+
+在 Windows 或 macOS 上使用 **sing-box** 时，除了基于域名的分流外，还可以直接通过 `process_name` 将 IDE 主进程及其语言服务器精确路由至 `AI-Dev` 出站，彻底杜绝漏网请求：
+
+```json
+{
+  "route": {
+    "rules": [
+      {
+        "domain_suffix": [
+          "cursor.sh",
+          "cursor.com",
+          "cursorapi.com",
+          "codeium.com",
+          "windsurf.com",
+          "gemini.google.com",
+          "aistudio.google.com",
+          "generativelanguage.googleapis.com",
+          "githubcopilot.com",
+          "api.anthropic.com",
+          "api.openai.com"
+        ],
+        "outbound": "AI-Dev"
+      },
+      {
+        "process_name": [
+          "Cursor.exe",
+          "Cursor",
+          "Windsurf.exe",
+          "Windsurf"
+        ],
+        "outbound": "AI-Dev"
+      }
+    ]
+  }
+}
+```
+
+## 五、终端 CLI 工具与多语言开发环境代理适配指南
+
+除了图形化 IDE 本身，现代 AI 编程工作流还高度依赖终端内的命令行工具（如 Claude Code、Gemini CLI、Aider、Codex CLI）以及各类包管理器。在没有开启全局 TUN 模式、或使用 WSL2 / Docker 远程开发容器时，极易出现“IDE 聊天正常，但终端里跑命令全部超时”的割裂现象。
+
+### 1. macOS / Linux 终端与 WSL2 环境变量规范
+
+在 `~/.zshrc` 或 `~/.bashrc` 中封装快捷代理开关函数，可以随时在终端中按需开启或关闭代理，避免影响本地内网微服务调试：
+
+- **统一使用混合端口**：现代客户端（Clash Verge Rev / sing-box）均在本地提供 HTTP 与 SOCKS5 合一的混合端口（默认常见为 `7897` 或 `7890`）。在终端中同时导出 `HTTP_PROXY`、`HTTPS_PROXY` 与 `ALL_PROXY` 指向该端口，可兼容 99% 的 Node.js、Python 与 Go 编写的 CLI 工具。
+- **配置 `NO_PROXY` 白名单**：务必将 `localhost,127.0.0.1,::1,10.0.0.0/8,192.168.0.0/16` 加入 `NO_PROXY` 环境变量，防止本地前后端联调、数据库直连或内网 Git 仓库拉取被错误送入海外代理。
+- **WSL2 跨网段访问宿主机代理**：在 Windows 11 的 WSL2 环境中，若未启用镜像网络模式（Mirrored Networking），需在宿主机代理客户端中开启“允许局域网连接（Allow LAN）”，并在 WSL2 内部将代理地址指向宿主机的虚拟网卡 IP，或直接开启 Windows 11 的 WSL2 镜像网络模式实现 `127.0.0.1` 无缝互通。
+
+### 2. Cursor / Windsurf 常见报错代码与快速定位对照
+
+在实际编码过程中，遇到异常提示时可直接按以下现象快速定位根因：
+
+- **提示地区不支持或模型列表缺失**：出口节点落在了香港或未解锁区域，立即检查 `AI-Dev` 策略组是否被错误指向了自动测速组。
+- **Composer / Agent 生成到一半突然停止**：通常是 HTTP/2 长连接在晚高峰发生丢包重置，或本地代理软件超时回收了空闲连接；优先开启客户端 TCP 保活，并在 Cursor 中测试关闭 HTTP/2。
+- **代码库索引（Codebase Indexing）长期卡在 0%**：索引上传需要高频并发小包传输，若当前节点对 UDP 或高并发连接限速，会导致索引反复重试失败，切换至 IEPL / IPLC 专线节点即可秒级完成。
+- **Gemini 终端工具报 `400 / 403`**：重点排查本机是否泄露了国内 IPv6，以及 `generativelanguage.googleapis.com` 是否已完整纳入分流规则。
+
+## 六、三步完成 IDE 低延迟无断流网络调优
+
+<StepList title="AI 编程工具网络配置实操步骤">
+1. **开启 TUN 模式并配置 `AI-Dev` 分流组**：在 Clash Verge Rev 或 sing-box 中启用 TUN 虚拟网卡，导入上述规则，将 `AI-Dev` 固定指向**日本或新加坡**专线节点（兼顾 40–70ms 低延迟与全模型地区合规性）。
+2. **清理 VS Code / Cursor 冲突代理配置**：打开 IDE 设置（`Ctrl+,` 或 `Cmd+,`），搜索 `proxy`，确保 `Http: Proxy` 为空，且 `Http: Proxy Support` 设为 `off` 或 `override`（在 TUN 模式下留空即可由系统底层无缝接管）。
+3. **验证流式输出与终端 CLI 连通性**：在 Cursor 中打开 Chat/Composer 面板发起一次多文件代码生成，同时在内置终端执行 `curl -I https://generativelanguage.googleapis.com` 与 `curl -I https://api2.cursor.sh`，确认返回状态码正常且无 TLS 握手超时。
+</StepList>
+
+## 七、适合 AI 编程长连接的低延迟专线方案推荐
+
+AI 编程与看视频最大的区别在于：它不需要极高的单线程峰值带宽，但对**晚高峰零丢包、低抖动（Jitter < 5ms）以及长连接不中断**有着极其苛刻的要求。IEPL / IPLC 专线配合纯净落地池是目前最稳妥的组合：
+
+<CompareSnippet
+  slugs={['qingfeng', 'taikong', 'huanqiuti']}
+  title="实测 Cursor / Gemini / Copilot 零断流的 3 款开发者专线"
+/>
+
+<PickCard
+  slug="taikong"
+  label="美西/新加坡 AI 专项优化"
+  note="专为 OpenAI、Claude 与 Gemini 打造的洁净落地段，IDE 长连接流式输出稳定零中断。"
+/>
+
+<PickCard
+  slug="qingfeng"
+  label="重度研发与 SSH 长连接首选"
+  note="低抖动专线通道叠加低风控落地池，适合同时运行 Cursor、Claude Code 与远程 SSH 开发。"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [Netflix / Disney+ 4K 原生解锁指南：告别非自制剧与代理检测](/docs/ai-streaming/netflix-disney-4k-unlock)
+> 2. [TikTok 跨境运营与直播推流：原生双 ISP 住宅 IP 选型攻略](/docs/ai-streaming/tiktok-residential-isp-guide)
+> 3. [跨境电商与远程团队专线选购：多设备并发与企业级稳定标准](/docs/buying-guide/team-and-ecommerce-lines)
+> 4. [Clash Verge Rev 覆写脚本实战：自定义 AI / 开发工具分流规则](/docs/desktop-clients/clash-verge-override-rules)
+> 5. [IEPL vs IPLC vs BGP 中转：跨境专线架构与 VLESS/Trojan 协议解析](/docs/protocols-lines/iepl-vs-iplc-vs-transit)
+> 6. [云界线深度评测（2027 实测）：IEPL 专线稳定性与四档一次性不限时包解析](/docs/provider-reviews/yunjiexian)
+{/* INTERLOCK_END */}
+
+## 八、常见问题排查（FAQ）
+
+### Q1: Cursor 一直提示 `Connection failed. If the problem persists, please check your internet connection or VPN` 怎么办？
+这是典型的 HTTP/2 代理链路不兼容或出口 IP 被风控拦截。请按顺序排查：第一，确认 `AI-Dev` 策略组没有落到香港节点；第二，开启客户端的 TUN 模式并清空 Cursor 内部的 `http.proxy` 设置；第三，在 Cursor 设置中搜索 `cursor.general.disableHttp2` 并勾选启用，强制回退至 HTTP/1.1 传输，绝大多数断流问题可立即解决。
+
+### Q2: 为什么我用美国节点能打开 Google 搜索，但打开 Google AI Studio 却提示地区不可用？
+首先检查是否开启了本地 IPv6 导致流量泄露；其次，检查你的 Google 账号是否被系统归类在不支持的地区（可在 Google 账号的“付款与订阅”及 Google Play 地区中查看）；最后，确保 `alkalimakersuite-pa.clients6.google.com` 和 `generativelanguage.googleapis.com` 均已加入代理规则，而不仅仅分流了 `aistudio.google.com`。
+
+### Q3: GitHub Copilot 在国内直连偶尔也能用，为什么还要单独分流？
+虽然 GitHub 主站及部分 Copilot 节点在某些运营商下可间歇性直连，但直连链路在晚高峰丢包率极高，会导致行内补全（Inline Completion）频繁超时卡顿，且 Copilot Chat 调用底层模型时极易失败。将 `githubcopilot.com` 纳入低延迟日本/新加坡专线分流组后，补全响应速度通常会从 2–4 秒缩短至 300ms 以内。
+
+### Q4: 在 IDE 内置终端运行 Claude Code 或 Gemini CLI 时，为什么不走我的系统代理？
+Node.js 与 Python 编写的 CLI 工具默认不会读取 Windows/macOS 的图形化系统代理设置。你有两种解决方案：一是直接开启代理客户端的 **TUN 模式**，一劳永逸接管所有终端流量；二是在终端配置文件（`.zshrc` / PowerShell Profile）中显式导出环境变量 `export HTTPS_PROXY=http://127.0.0.1:7897`（端口以你的客户端实际混合端口为准）。
+
+### Q5: 选日本、新加坡还是美国节点做 AI 编程主力更合适？
+对于国内开发者，**优先推荐日本或新加坡纯净落地节点**。日本节点到国内沿海的 IEPL 专线延迟通常在 35–55ms，新加坡在 45–70ms，两者均完整支持 OpenAI、Anthropic 与 Google Gemini 服务，代码补全的跟手度远优于 150ms+ 的美西节点。只有在特定实验性功能仅限美国地区开放（如部分 Gemini 新特性）时，才需要临时切换至美西节点。
+
+### Q6: 使用远程 SSH（Remote-SSH）连接海外或国内开发机时，Cursor 的代理应该配在本地还是远端？
+这是一个极易混淆的架构问题。在 Cursor / VS Code 的 Remote-SSH 模式下，**Chat 界面、Composer 调度与代码补全请求由本地电脑直接发出**，因此本地电脑必须保持 `AI-Dev` 专线畅通；而远端服务器上的扩展安装、MCP 服务拉取、以及你在远端终端里运行的 CLI 工具（如 Claude Code）则走**远端服务器的网络**。如果你的远端开发机位于国内内网，可以通过 SSH 反向端口转发（`ssh -R 7897:127.0.0.1:7897 user@server`）将本地代理安全映射给远端服务器复用，或者在远端直接部署轻量级 sing-box 客户端。
+
+### Q7: 开启 TUN 模式后，本地内网 GitLab、公司 VPN 或局域网数据库连不上了怎么解决？
+这是因为默认规则可能没有完整放行私有网段或公司内网域名。只需在 Clash Verge Rev / sing-box 的 `rules` 顶部优先添加内网直连规则（如 `IP-CIDR,10.0.0.0/8,DIRECT`、`IP-CIDR,172.16.0.0/12,DIRECT`、`IP-CIDR,192.168.0.0/16,DIRECT` 以及公司内部域名后缀直连），同时在 TUN 设置中开启 `auto-route` 与内网绕过列表，即可实现海外 AI 编程走专线、内网研发全直连的完美共存。如果你同时使用企业零信任客户端或公司内网 VPN，建议在代理客户端的“绕过进程”中将企业 VPN 进程排除，避免双虚拟网卡路由表互相抢占导致断网。
+
+### Q8: 为什么开启了代理后，Cursor 的补全速度在白天很快，但一到晚上 8 点就明显变慢甚至超时？
+这属于典型的晚高峰国际出口拥塞与高丢包现象。普通公网中转线路在晚高峰时段跨境链路负载极高，TCP 握手与 TLS 重传耗时成倍增加，对实时性要求极高的代码补全和流式输出影响尤为明显。建议将 `AI-Dev` 策略组切换至走内网通道的 IEPL 或 IPLC 专线节点，即可在晚高峰依然保持低抖动与毫秒级响应。

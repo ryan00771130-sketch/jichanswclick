@@ -1,0 +1,79 @@
+---
+import { getProvidersBySlugs } from '../../data/providers';
+
+interface Props {
+  slugs: string[];
+  title?: string;
+}
+
+const { slugs, title = '适用本教程的主力方案横向对照' } = Astro.props;
+const providers = getProvidersBySlugs(slugs);
+---
+
+<section class="not-prose my-6 overflow-hidden rounded-xl border border-[var(--color-border-warm)] bg-white">
+  <div class="flex items-center justify-between border-b border-[var(--color-border-warm)] bg-[var(--color-surface)] px-4 py-2.5">
+    <h3 class="text-[13px] font-bold text-[var(--color-ink)]">{title}</h3>
+    <span class="text-[11px] text-[var(--color-ink-muted)]">数据实时同步自 providers.ts</span>
+  </div>
+
+  <div class="overflow-x-auto">
+    <table class="w-full border-collapse text-left text-xs">
+      <thead>
+        <tr class="border-b border-[var(--color-border-warm)] bg-[var(--color-surface)]/60 text-[var(--color-ink-muted)]">
+          <th class="px-4 py-2.5 font-semibold">服务商</th>
+          <th class="px-3 py-2.5 font-semibold">专线类型</th>
+          <th class="px-3 py-2.5 font-semibold">月付门槛</th>
+          <th class="px-3 py-2.5 font-semibold">年付月均</th>
+          <th class="px-3 py-2.5 font-semibold">优惠码</th>
+          <th class="px-4 py-2.5 text-right font-semibold">操作</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-[var(--color-border-warm)]">
+        {
+          providers.map((p) => (
+            <tr class="transition-colors hover:bg-[var(--color-surface)]/70">
+              <td class="px-4 py-3">
+                <div class="font-bold text-[var(--color-ink)]">{p.name}</div>
+                <div class="num-mono mt-0.5 text-[11px] text-[var(--color-emerald-live)]">
+                  {p.peakLatencyMs}ms · {p.entryPlan.quota}
+                </div>
+              </td>
+              <td class="px-3 py-3 text-[var(--color-ink-secondary)] whitespace-nowrap">
+                {p.lineType}
+              </td>
+              <td class="num-mono px-3 py-3 font-semibold text-[var(--color-ink)] whitespace-nowrap">
+                ¥{p.entryPlan.monthlyPrice}/月
+              </td>
+              <td class="num-mono px-3 py-3 font-medium text-[var(--color-ink-secondary)] whitespace-nowrap">
+                ¥{p.entryPlan.yearlyMonthlyAvg}/月
+              </td>
+              <td class="px-3 py-3 whitespace-nowrap">
+                {p.couponCode ? (
+                  <button
+                    type="button"
+                    data-copy-coupon={p.couponCode}
+                    class="num-mono rounded border border-dashed border-[var(--color-border-strong)] bg-[var(--color-surface)] px-2 py-0.5 text-[11px] font-medium text-[var(--color-ink-secondary)] transition-colors hover:border-[var(--color-accent)] hover:text-[var(--color-accent)]"
+                  >
+                    {p.couponCode}
+                  </button>
+                ) : (
+                  <span class="text-[11px] text-[var(--color-ink-muted)]">{p.couponNote}</span>
+                )}
+              </td>
+              <td class="px-4 py-3 text-right whitespace-nowrap">
+                <a
+                  href={`/go/${p.slug}`}
+                  target="_blank"
+                  rel="noopener noreferrer nofollow"
+                  class="inline-flex items-center rounded-md bg-[var(--color-accent)] px-2.5 py-1 text-[11px] font-semibold !text-white !no-underline transition-colors hover:bg-[var(--color-accent-hover)]"
+                >
+                  直达
+                </a>
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </div>
+</section>

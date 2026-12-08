@@ -1,0 +1,167 @@
+---
+title: 'Quantumult X（圈 X）分流与重写模块配置全指南'
+description: 'iOS 进阶客户端 Quantumult X 从订阅导入、分流策略组设置到 MitM 重写去广告的完整实操手册。'
+category: 'mobile-clients'
+order: 2
+updatedAt: '2026-12-08'
+readingTime: '15 分钟'
+clients: ['Quantumult X', 'iOS']
+recommendedSlugs: ['fengniao', 'huojianyun', 'dalaoyun']
+schemaType: 'HowTo'
+keywords: ['Quantumult X', '圈X 教程', 'iOS 分流', 'MitM 重写']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import ClientDownloadCard from '../../../components/mdx/ClientDownloadCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+
+`Quantumult X`（简称「圈 X」）是 iOS 端最具代表性的进阶网络调试与代理工具。与主打极简上手的 Shadowrocket 不同，圈 X 将**策略组编排、远程分流规则引用、MitM（中间人解密）请求重写、定时任务脚本（Task）以及实时抓包审计**整合进了一套高度模块化的配置文件中。
+
+如果你希望在手机上实现「不同流媒体自动走不同地区专线」「AI 工具固定走纯净住宅 IP」「自动去除 App 开屏广告与信息流追踪」，同时还能通过图形化界面随时查看每一条请求的命中规则，Quantumult X 是目前体验最成熟的选择。
+
+<ClientDownloadCard client="quantumult-x" />
+
+## 一、初始化配置与节点订阅导入
+
+圈 X 的所有功能都围绕一份核心 `.conf` 配置文件展开。初次安装后，切勿直接手写全部规则，正确的做法是先导入节点订阅，再通过内置「资源解析器」解决格式兼容问题。
+
+<StepList title="Quantumult X 快速初始化 5 步">
+  1. **进入核心设置页**：打开 Quantumult X，点击右下角的 **风车图标**，进入配置管理界面。
+  2. **添加节点订阅**：在「节点」栏目下点击 **引用（订阅）**，点击右上角 `+` 号，填入标签名称与服务商提供的圈 X 专属订阅地址，并开启「资源解析器」开关。
+  3. **配置通用资源解析器**：若服务商仅提供通用订阅或 Clash/SS 订阅，在「其他设置 → 资源解析器」中填入社区维护的解析脚本 URL，圈 X 即可在拉取时自动将节点转换为原生格式。
+  4. **开启分流模式**：返回主界面，**长按右下角风车图标** 或在顶部模式栏中将运行模式切换为 **分流模式（紫色/彩色图标）**，切勿停留在「全部代理」模式。
+  5. **执行节点测速**：在首页展开策略组，点击右上角闪电图标进行延迟测试，确认节点正常返回绿色延迟数值后开启右上角总开关。
+</StepList>
+
+<Callout type="info" title="如何区分圈 X 的三种运行模式？">
+  在首页长按右下角图标可以快速切换运行模式：**全直连**（所有流量不走代理）、**全代理**（所有流量强制走代理）、**分流模式**（按 `[filter_local]` 与 `[filter_remote]` 规则精准匹配）。日常使用必须保持在「分流模式」。
+</Callout>
+
+## 二、策略组（Policy）架构与多地区流媒体分流
+
+圈 X 最核心的威力在于 `[policy]` 与 `[filter_remote]` 的联动。你可以利用 `server-tag-regex`（节点名称正则过滤），让客户端自动把订阅里包含「香港」「日本」「美国」「新加坡」字样的节点归类到不同的策略组，并分别为 Netflix、Disney+、YouTube、ChatGPT 指定最优出口。
+
+### 1. 生产级策略组与分流配置片段
+
+在右下角风车菜单中点击「配置文件 → 编辑」，参考以下结构组织你的 `[policy]` 与 `[filter_remote]` 段：
+
+```ini
+[policy]
+# 自动测速优选组：每 600 秒自动测试一次，容差 80ms 内不频繁切换
+url-latency-benchmark=🚀 节点选择, server-tag-regex=.*, check-interval=600, tolerance=80, img-url=https://raw.githubusercontent.com/Koolson/Qure/master/IconSet/Color/Rocket.png
+
+# 按地区正则自动归类，订阅更新后无需手动重新勾选节点
+url-latency-benchmark=🇭🇰 香港专线, server-tag-regex=(?i)(港|hk|hongkong), check-interval=600, tolerance=50
+url-latency-benchmark=🇯🇵 日本节点, server-tag-regex=(?i)(日|jp|japan), check-interval=600, tolerance=50
+url-latency-benchmark=🇺🇸 美国节点, server-tag-regex=(?i)(美|us|united states), check-interval=600, tolerance=80
+url-latency-benchmark=🇸🇬 狮城节点, server-tag-regex=(?i)(新|sg|singapore), check-interval=600, tolerance=50
+
+# 业务场景策略组：可手动切换，也可嵌套上面的自动测速组
+static=🤖 AI 服务, 🇺🇸 美国节点, 🇯🇵 日本节点, 🇸🇬 狮城节点, 🚀 节点选择
+static=🎬 国际流媒体, 🇭🇰 香港专线, 🇸🇬 狮城节点, 🇯🇵 日本节点, 🇺🇸 美国节点
+static=🍎 苹果服务, direct, 🚀 节点选择
+static=🐟 漏网之鱼, 🚀 节点选择, direct
+
+[filter_remote]
+# 引用远程分流规则并强制绑定到上方策略组（force-policy）
+https://example.com/rules/OpenAI.list, tag=AI 服务, force-policy=🤖 AI 服务, update-interval=86400, opt-parser=false, enabled=true
+https://example.com/rules/Streaming.list, tag=国际流媒体, force-policy=🎬 国际流媒体, update-interval=86400, opt-parser=false, enabled=true
+https://example.com/rules/China.list, tag=国内直连, force-policy=direct, update-interval=86400, opt-parser=false, enabled=true
+```
+
+### 2. 为什么必须设置 `tolerance`（延迟容差）？
+
+在 `url-latency-benchmark`（自动测速组）中，如果不设置 `tolerance`，只要节点 A 的延迟从 35ms 波动到 42ms，而节点 B 是 40ms，圈 X 就会立刻切换节点，导致正在进行的视频通话、SSH 终端或 AI 对话流中断。将 `tolerance` 设为 `50`~`80`（毫秒）后，只有当备用节点比当前节点快出 50ms 以上时才会触发切换，既保证了低延迟，又极大提升了长连接稳定性。
+
+### 3. `[dns]` 段精细化调优：杜绝国内外解析串线
+
+Quantumult X 的内置 DNS 引擎非常灵活，如果配置不当，极易出现「国内视频被解析到海外 CDN 导致卡顿」或「海外域名被本地运营商劫持」的双重问题。在配置文件的 `[dns]` 段中，建议同时启用国内加密 DoH 作为主解析器，并为特定海外域名或默认回退配置可信解析，同时关闭不必要的 `no-system` 冲突项。
+
+实际部署时，务必保留 `server=223.5.5.5` 与 `doh-server=https://223.5.5.5/dns-query` 作为国内加速底座，这样在你刷抖音、看国内直播或使用网盘下载时，能够精准命中离你物理距离最近的同省同运营商边缘节点；而命中代理分流规则的海外域名则会直接通过远端节点完成解析，既避免了本地 DNS 污染，又省去了额外的本地解析往返耗时，在 5G 弱网下打开网页的体感速度提升非常明显。
+
+## 三、MitM 证书配置与重写（Rewrite）去广告实战
+
+重写（Rewrite）与 MitM（Man-in-the-Middle）是圈 X 区别于普通代理工具的王牌功能。它允许你在本地拦截特定 HTTPS 请求，修改响应体或直接返回拒绝状态，从而去除开屏广告、清理 URL 追踪参数或实现接口重定向。
+
+<StepList title="安全开启 MitM 证书的 4 个关键步骤">
+  1. **生成并配置证书**：进入「风车图标 → MitM → 生成证书」，填写自定义名称后点击生成。
+  2. **安装描述文件**：点击「配置证书」，允许 Safari 下载描述文件；随后打开 iOS 系统「设置 → 已下载描述文件」，完成安装。
+  3. **开启系统完全信任**：进入 iOS 系统「设置 → 通用 → 关于本机 → 证书信任设置」，找到刚刚安装的 Quantumult X 证书并**打开完全信任开关**。
+  4. **按需启用重写规则**：回到圈 X「重写 → 引用」，仅添加信誉良好、开源透明的去广告或功能增强重写库，并打开 MitM 总开关。
+</StepList>
+
+<Callout type="warning" title="MitM 仅对白名单域名生效，切勿滥用通配符">
+  在 `[mitm]` 段的 `hostname` 中，应仅列出需要去广告或调试的特定域名，绝对不要添加 `*` 或银行、支付类域名。过度解密不仅会导致部分开启了 SSL Pinning（证书绑定）的 App 无法联网，还会显著增加 CPU 加解密负担与手机发热。
+</Callout>
+
+## 四、网络活动审计与精准排障技巧
+
+当某个 App 加载缓慢、图片刷不出来或出现地区限制提示时，圈 X 内置的「网络活动」面板就是最强的排障显微镜：
+
+1. **查看命中策略**：点击首页左上角或底部工具栏的「网络活动」，在顶部搜索框输入目标 App 的域名关键词，即可看到该请求命中的是 `direct`、`reject` 还是具体某个节点。
+2. **识别误杀的去广告规则**：如果发现某张正常图片或接口被标红显示 `reject`，点开该条记录即可看到是哪一条重写/分流规则触发了拦截。随后在「分流 → 规则」中为该域名添加一条优先级更高的 `HOST,xxx.com,direct` 即可放行。
+3. **验证 IPv6 与 DNS 解析**：在请求详情中可以直观看到 DNS 解析耗时与目标 IP。若发现某域名解析耗时超过 1000ms，说明本地 DNS 存在污染或超时，应在 `[dns]` 段中优化 DoH（DNS over HTTPS）配置。
+
+## 五、续航优化与后台重连参数对照表
+
+圈 X 功能强大，但如果同时开启了过多定时脚本（Task）、全量抓包日志与高频测速，后台耗电量会明显高于轻量化客户端。建议按以下参数进行生产级调优：
+
+| 优化维度 | 推荐配置 | 常见问题配置 | 实测效果说明 |
+| :--- | :--- | :--- | :--- |
+| 自动测速间隔 (`check-interval`) | `600` ~ `1800` 秒 | `60` 秒 | 减少后台周期性唤醒，显著降低待机耗电 |
+| 延迟容差 (`tolerance`) | `50` ~ `80` ms | `0` ms（默认） | 防止晚高峰网络微抖动引发频繁切节点断流 |
+| 网络活动记录 | 日常关闭或限制条数 | 长期全量记录 Body | 避免内存持续膨胀触发 iOS 强杀 VPN 扩展进程 |
+| MitM `hostname` 数量 | 精简至常用 30 个以内 | 叠加多个臃肿大合集 | 降低 TLS 握手加解密开销，减少手机温热感 |
+| DNS 并发策略 | DoH (`223.5.5.5` / `1.12.12.12`) | 仅用默认运营商 UDP DNS | 避免蜂窝切换 Wi-Fi 时 DNS 缓存污染导致白屏 |
+| 协议选择 | 优先 Trojan / VLESS / SS | 复杂混淆或老旧协议 | 降低加解密 CPU 占用，提升 5G 弱网重连速度 |
+
+## 六、圈 X 专线搭档与方案对比推荐
+
+为了让圈 X 的多地区流媒体策略组发挥最大价值，建议选择**原生提供 Quantumult X 订阅格式**、且具备多地区原生流媒体解锁与低延迟专线的服务商。
+
+<PickCard
+  slug="fengniao"
+  label="圈 X 流媒体专线搭档"
+  note="港台新日美原生流媒体解锁，后台原生提供 Quantumult X 订阅链接，导入即用。"
+/>
+
+<CompareSnippet
+  slugs={['fengniao', 'huojianyun', 'dalaoyun']}
+  title="Quantumult X 适配服务商核心能力对比"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [Loon iOS 客户端上手教程：插件生态与自动化节点优选](/docs/mobile-clients/loon-ios-guide)
+> 2. [Android 端 FlClash / Clash Meta 完整配置与后台保活指南](/docs/mobile-clients/android-flclash-guide)
+> 3. [电信 / 联通 / 移动三网晚高峰 QoS 机制与入口选择策略](/docs/protocols-lines/isp-peak-qos-and-entries)
+> 4. [环球梯深度评测（2027 实测）：IEPL 专线 + VLESS 与 30GB 永久备用包实测](/docs/provider-reviews/huanqiuti)
+> 5. [闪跃深度评测（2027 实测）：全 IPLC 纯专线架构与双档年付方案深度解析](/docs/provider-reviews/shanyue)
+> 6. [ChatGPT 降智与 Claude 封号风控解决指南：纯净落地分流配置](/docs/ai-streaming/claude-chatgpt-clean-ip-guide)
+{/* INTERLOCK_END */}
+
+## 七、常见问题解答（FAQ）
+
+### Q1: 导入订阅后提示「节点格式不支持」或列表为空怎么解决？
+这是因为服务商下发的是通用 Base64、Clash YAML 或 sing-box 格式，而圈 X 需要专属语法。请进入「风车图标 → 其他设置 → 资源解析器」配置好解析脚本，并在对应订阅的编辑页面中将 **资源解析器** 开关打开，再点击更新即可自动完成格式转换。
+
+### Q2: 开启 MitM 去广告后，部分银行 App 或国内软件提示「网络异常」？
+这是因为金融类 App 普遍启用了证书锁定（SSL Pinning）安全机制，一旦检测到中间人证书就会主动断开连接。请检查 `[mitm]` 下的 `hostname` 列表，将相关域名移除，或在 `[mitm]` 中使用 `-*.bankdomain.com` 语法显式排除。
+
+### Q3: 圈 X 策略组里的节点为什么会频繁自动切换，导致游戏或语音断线？
+请检查 `[policy]` 中 `url-latency-benchmark` 策略组的 `tolerance` 参数是否未设置或过小。建议将其设为 `80`，并将 `check-interval` 调大至 `900` 以上；对于游戏、SSH 或实时语音场景，建议单独建立一个 `static` 手动选择组，固定在一条最稳定的 IPLC/IEPL 专线上。
+
+### Q4: 换新 iPhone 后，如何把圈 X 的配置、规则和重写完整迁移？
+圈 X 原生支持 iCloud 同步。在旧手机上进入「风车图标 → iCloud」，开启同步并等待配置文件上传完成；在新手机安装圈 X 并登录同一 Apple ID 后即可自动拉取配置。唯一需要重新手动操作的步骤是 **MitM 证书的安装与系统信任**（出于 iOS 安全限制，私钥信任无法跨设备自动生效）。
+
+### Q5: 圈 X 后台偶尔被 iOS 杀掉导致断网，有什么办法缓解？
+iOS 对 `NetworkExtension` 进程有严格的内存上限（通常在 50MB 左右）。如果你加载了十几万条分流规则或超大型重写库，内存一旦触顶就会被系统直接终止。解决方法是：精简重复的 `[filter_remote]` 规则库（保留核心分流即可），关闭不必要的网络活动 Body 抓取，从而将常驻内存稳定控制在 25MB 以下。
+
+### Q6: 如何在圈 X 中快速验证某条节点是否真正解锁了目标流媒体或 AI 服务？
+圈 X 支持在策略组界面直接长按单个节点并触发「策略检测」或运行社区维护的流媒体解锁检测脚本。你也可以直接打开对应 App，然后立刻切回圈 X 的「网络活动」面板，筛选该 App 的核心认证域名，确认其实际命中的出口节点与响应状态码是否为正常放行，从而精准排除是分流规则漏配还是节点出口 IP 被风控的问题。
+
+### Q7: 圈 X 的「定时任务（Task）」会影响手机续航吗？
+少量轻量级的签到或状态查询脚本几乎不耗电，但如果你订阅了大量每隔几分钟就高频唤醒的定时任务，或者脚本内部包含大量无效网络重试，就会显著增加后台唤醒次数。建议定期进入「风车图标 → 构造 → 任务」清理长期不用的脚本，并将保留任务的执行周期调整为每天一次。

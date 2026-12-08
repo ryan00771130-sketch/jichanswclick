@@ -1,0 +1,30 @@
+# 搜索引擎与 AI 搜索爬虫放行规则（屏蔽 /go/ 302 跳转路径）
+User-agent: *
+Allow: /
+Disallow: /go/
+
+User-agent: Bingbot
+Allow: /
+Disallow: /go/
+
+User-agent: BingPreview
+Allow: /
+Disallow: /go/
+
+User-agent: OAI-SearchBot
+Allow: /
+Disallow: /go/
+
+User-agent: PerplexityBot
+Allow: /
+Disallow: /go/
+
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /go/
+
+User-agent: Google-Extended
+Allow: /
+Disallow: /go/
+
+Sitemap: https://2027jichansw.click/sitemap.xml

@@ -1,0 +1,224 @@
+---
+title: 'Clash Verge Rev 零基础配置教程：Mihomo 内核与 TUN 全局接管实战'
+description: '手把手完成 Windows / macOS 端 Clash Verge Rev 安装、订阅导入、TUN 虚拟网卡开启及防 DNS 泄漏配置。'
+category: 'desktop-clients'
+order: 1
+updatedAt: '2026-12-08'
+readingTime: '15 分钟'
+clients: ['Clash Verge Rev', 'Windows', 'macOS']
+recommendedSlugs: ['huanqiuti', 'xinglian', 'dalaoyun']
+schemaType: 'HowTo'
+keywords: ['Clash Verge Rev', 'TUN 模式', 'Mihomo', '桌面端代理教程']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import ClientDownloadCard from '../../../components/mdx/ClientDownloadCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+
+`Clash Verge Rev` 是目前 Windows 与 macOS 桌面端社区最活跃、迭代速度最快的开源代理客户端。它基于 Rust（Tauri）框架构建，相比传统 Electron 客户端内存占用降低超过 60%，底层默认集成 **`Mihomo`（原 Clash.Meta）** 内核，原生支持 VLESS Reality、Trojan、Hysteria2、TUIC v5、WireGuard 等新一代抗封锁协议。
+
+对于刚从旧版 Clash for Windows 迁移、或首次在桌面端配置分流代理的用户来说，本教程将从安装包架构选择、订阅导入、系统代理与 TUN 虚拟网卡的原理差异、防 DNS 泄漏（FakeIP 与 DoH 调优）到终端/Docker 流量接管，提供一套可直接落地的完整实战方案。
+
+<PickCard
+  slug="huanqiuti"
+  label="本教程实测适配节点"
+  note="原生下发 Mihomo 专属订阅配置，导入后自动分组测速，无需手动编写规则。"
+/>
+
+<ClientDownloadCard client="clash-verge-rev" />
+
+## 一、版本选择、安全下载与初始化安装
+
+在安装 `Clash Verge Rev` 之前，最容易踩的坑是**下载到第三方篡改包**或**选错 CPU 架构**。请务必仅从官方 GitHub Releases 仓库获取安装包，并根据操作系统选择对应的构建版本：
+
+| 操作系统 | 推荐安装包后缀 | 适用场景与注意事项 |
+| :--- | :--- | :--- |
+| **Windows 10/11 (x64)** | `Clash.Verge_x.x.x_x64-setup.exe` | 标准安装版，自动注册开机自启与系统服务组件 |
+| **Windows 10/11 (便携版)** | `Clash.Verge_x.x.x_x64_portable.zip` | 绿色解压即用，适合放在非系统盘或移动硬盘，注意解压路径**严禁包含中文字符** |
+| **Windows ARM64** | `Clash.Verge_x.x.x_arm64-setup.exe` | 适用于 Surface Pro X / 骁龙 X Elite 笔记本 |
+| **macOS Apple Silicon (M1–M4)** | `Clash.Verge_x.x.x_aarch64.dmg` | 原生 ARM64 构建，功耗与唤醒响应远优于 Rosetta 转译版 |
+| **macOS Intel** | `Clash.Verge_x.x.x_x64.dmg` | 仅限 2020 年及以前的 Intel 芯片 Mac 机型 |
+
+<Callout type="warning" title="macOS 提示“文件已损坏，无法打开”如何处理？">
+  由于开源客户端未向 Apple 支付商业开发者公证费用，macOS Gatekeeper 会拦截未签名应用。将软件拖入「应用程序」文件夹后，打开终端执行以下命令移除隔离属性即可正常启动：
+  `sudo xattr -r -d com.apple.quarantine "/Applications/Clash Verge.app"`
+</Callout>
+
+首次启动后，建议立即进入左侧 **设置 (Settings) → 内核版本 (Clash Core)**，确认当前运行的是 `Mihomo (Clash.Meta)` 稳定版（而非旧版 Clash 原始内核）。如果服务商提供了 Hysteria2 或 VLESS Reality 节点，只有 Mihomo 内核能够正确解析并建立连接。
+
+## 二、导入订阅、策略组解析与系统代理开启
+
+完成安装后，即可导入机场或自建节点提供的订阅配置。Clash Verge Rev 原生解析标准的 YAML 格式订阅，导入流程非常清晰：
+
+<StepList title="标准初始化与首次联网流程">
+  1. **获取专属订阅链接**：登录你的服务商面板，点击「一键导入 Clash」或「复制 Clash 订阅链接」。切勿误复制通用 Base64（V2Ray）链接，否则会提示 YAML 解析失败。
+  2. **导入远程配置**：在左侧导航栏点击 **订阅 (Profiles)**，将链接粘贴到顶部输入框中，点击 **导入 (Import)**。等待右侧弹出成功提示后，**单击该订阅卡片**，确保卡片左侧出现高亮选中条（激活状态）。
+  3. **开启自动更新**：右键点击订阅卡片 → **编辑信息 (Edit Info)**，将「更新间隔 (Update Interval)」设为 `1440`（单位：分钟，即每 24 小时自动同步一次最新节点与落地 IP），避免节点变更后手动刷新。
+  4. **选择代理模式与测速**：切换到左侧 **代理 (Proxies)**，顶部模式保持默认的 **规则 (Rule)**。点击策略组右侧的闪电图标进行 URL-Test 延迟测试，优先选择延迟在 100ms 以内且带有 `IEPL` / `IPLC` 标识的专线节点。
+  5. **开启系统代理**：切换到左侧 **设置 (Settings)**，打开 **系统代理 (System Proxy)** 开关。此时 Chrome、Edge、Safari 等主流浏览器已可按规则自动分流（国内直连、海外走代理）。
+</StepList>
+
+### 理解三种核心运行模式
+
+很多新手容易混淆顶部切换栏的三个模式，它们在日常使用中的定位完全不同：
+
+- **规则模式 (Rule，日常强烈推荐)**：内核根据订阅内置的 `rules` 列表逐条匹配。国内网站（如微信、淘宝、B 站、银行网银）直接走 `DIRECT` 本地宽带，不消耗代理流量；Google、GitHub、ChatGPT、Netflix 等海外域名自动路由至指定节点组。
+- **全局模式 (Global，仅用于排错)**：所有流量（包括国内站点）全部强制走 `GLOBAL` 策略组选定的单一节点。开启全局模式会导致国内访问变慢且浪费流量，仅在怀疑规则分流失效时临时切换测试。
+- **直连模式 (Direct)**：完全不走代理，等同于关闭代理软件，但保留内核运行状态以便随时切回。
+
+## 三、深度解析：系统代理 vs TUN 虚拟网卡模式
+
+当你仅开启「系统代理」时，Clash Verge Rev 只是在操作系统中注册了一个本地 HTTP/SOCKS5 代理端口（默认 `127.0.0.1:7897`）。浏览器会主动读取这个系统环境变量，但**大量底层工具与桌面软件并不会遵守系统代理设置**，典型包括：
+
+- 命令行工具：`git clone`、`curl`、`wget`、`npm` / `pnpm`、`pip`、`go get`、`brew`、`docker pull`
+- 开发工具与 IDE：VS Code Remote-SSH、Cursor / Windsurf 的底层插件进程、Android Studio Gradle 构建
+- 游戏客户端与 UDP 应用：Steam 联机、Discord 语音、Telegram 桌面端语音通话
+- 部分 UWP 应用（Windows 微软商店、Xbox 应用）
+
+要让这些流量全部无缝走代理且同样享受规则分流，必须开启 **TUN 模式**。TUN 会在操作系统网络层创建一张虚拟网卡，直接拦截三层（IP 层）的所有 TCP/UDP 数据包并交给 Mihomo 内核处理。
+
+<StepList title="Windows / macOS 开启 TUN 模式标准步骤">
+  1. **Windows 必须先安装服务模式**：进入 **设置 (Settings) → 系统设置**，找到 **服务模式 (Service Mode)**，点击右侧的盾牌图标安装 `Clash Verge Service`。安装成功后盾牌会变为绿色（无需每次以管理员身份运行主程序）。
+  2. **macOS 授权内核提权**：macOS 首次开启 TUN 时会弹出系统密码框，输入开机密码授予 `mihomo` 二进制文件 `setuid` 网络权限即可。
+  3. **打开 TUN 开关**：在 **设置 (Settings)** 中打开 **TUN 模式 (Tun Mode)**，建议同时关闭「系统代理」开关（避免浏览器流量在系统代理与 TUN 之间双重绕路）。
+  4. **核对 TUN 核心参数**：点击 TUN 模式右侧的齿轮图标，确认堆栈类型为 `Mixed`（兼顾性能与兼容性），并勾选 **严格路由 (Strict Route)** 与 **自动检测出口网卡 (Auto Detect Interface)**。
+</StepList>
+
+如果你希望通过全局扩展配置（Merge）永久锁定 TUN 参数，避免订阅更新覆盖，可以在 **订阅 → 全局扩展配置** 中写入以下标准 YAML 片段：
+
+```yaml
+# Clash Verge Rev 全局扩展配置 (Merge) - TUN 与防泄漏基线
+tun:
+  enable: true
+  stack: mixed
+  auto-route: true
+  auto-detect-interface: true
+  strict-route: true
+  mtu: 9000
+  dns-hijack:
+    - any:53
+    - tcp://any:53
+  exclude-interface:
+    - lo
+    - docker0
+  route-exclude-address:
+    - 192.168.0.0/16
+    - 10.0.0.0/8
+    - 172.16.0.0/12
+```
+
+<Callout type="tip" title="为什么建议在 route-exclude-address 中排除内网网段？">
+  将 `192.168.0.0/16`、`10.0.0.0/8` 等局域网段排除在 TUN 路由之外，可以确保你在开启 TUN 模式时，依然能够直接访问本地 NAS、路由器后台、局域网打印机以及公司内网 OA 系统，避免局域网互访断连。
+</Callout>
+
+## 四、DNS 防泄漏与 FakeIP 进阶调优
+
+在桌面端使用 ChatGPT、Claude 或流媒体时，即使节点本身 IP 很纯净，如果本地 **DNS 解析发生泄漏**（即海外域名的 DNS 请求被国内运营商的 114/运营商 DNS 抢答），依然会触发风控拦截、地区限制或解析到错误的 CDN 节点。
+
+Mihomo 内核最推荐的 DNS 架构是 **`fake-ip` 模式 + 国内/国外分流 DoH（DNS over HTTPS）**。在 `fake-ip` 模式下，内核会在收到域名请求时瞬间返回一个 `198.18.0.0/15` 网段的虚拟 IP，跳过本地真实解析等待，直接将原始域名发给远端代理节点解析，既彻底杜绝 DNS 泄漏，又能显著降低网页首屏打开延迟。
+
+```yaml
+dns:
+  enable: true
+  listen: 0.0.0.0:1053
+  ipv6: false
+  enhanced-mode: fake-ip
+  fake-ip-range: 198.18.0.1/16
+  # 避免局域网设备、微信、钉钉、Windows 联网检测走 FakeIP 导致异常
+  fake-ip-filter:
+    - '*.lan'
+    - '*.local'
+    - 'localhost.ptlogin2.qq.com'
+    - '+.srv.nintendo.net'
+    - '+.stun.playstation.net'
+    - 'time.*.com'
+    - 'ntp.*.com'
+    - '+.msftconnecttest.com'
+    - '+.msftncsi.com'
+  # 用于解析 DoH 服务器自身域名的纯 IP DNS
+  default-nameserver:
+    - 223.5.5.5
+    - 119.29.29.29
+  # 国内域名走加密 DoH，防止运营商劫持
+  nameserver:
+    - https://doh.pub/dns-query
+    - https://dns.alidns.com/dns-query
+  # 海外域名强制通过加密通道解析，配合 fallback-filter 杜绝污染
+  fallback:
+    - https://1.1.1.1/dns-query
+    - https://dns.google/dns-query
+  fallback-filter:
+    geoip: true
+    geoip-code: CN
+    ipcidr:
+      - 240.0.0.0/4
+      - 0.0.0.0/32
+```
+
+配置完成后，可访问 `browserleaks.com/dns` 进行自检：如果页面显示的 DNS 服务器全部位于你所选代理节点的地区（或 Cloudflare/Google 出口），且**没有出现国内运营商（电信/联通/移动）的 IP**，即说明防泄漏配置已生效。
+
+## 五、局域网共享与开发环境协同技巧
+
+Clash Verge Rev 不仅能服务本机，还内置了轻量级局域网网关能力，适合家里有 Switch、PS5、Apple TV 或第二台手机需要临时共享代理的场景：
+
+1. **开启局域网连接**：在 **设置 (Settings)** 中打开 **允许局域网连接 (Allow LAN)**，记下本机局域网 IP（如 `192.168.1.105`）与混合端口（默认 `7897`）。
+2. **放行系统防火墙**：Windows 需在「Windows Defender 防火墙」中允许 `clash-verge.exe` 与 `mihomo.exe` 通过专用网络入站，否则局域网其他设备会连接超时。
+3. **终端按需走代理（不开启 TUN 时的替代方案）**：如果因公司安全软件限制无法开启 TUN，可以在 PowerShell 或 `~/.zshrc` 中添加快捷函数，按需为单个终端会话注入代理环境变量：
+
+```bash
+# macOS / Linux (~/.zshrc 或 ~/.bashrc)
+alias proxy_on='export http_proxy=http://127.0.0.1:7897 https_proxy=http://127.0.0.1:7897 all_proxy=socks5://127.0.0.1:7897'
+alias proxy_off='unset http_proxy https_proxy all_proxy'
+```
+
+## 六、多方案对照与节点选型建议
+
+客户端只是载体，桌面端日常办公与开发体验的上限取决于底层节点的线路架构与协议支持。如果你同时有跨国远程开发、AI 工具重度使用与大流量下载需求，可以参考以下实测适配 Clash Verge Rev（Mihomo 内核）的主流方案对比：
+
+<CompareSnippet
+  slugs={['huanqiuti', 'xinglian', 'dalaoyun']}
+  title="Clash Verge Rev 桌面端高兼容节点方案对比"
+/>
+
+<PickCard
+  slug="xinglian"
+  label="多设备与终端开发备选"
+  note="Anycast 智能路由入口，支持全节点 UDP 转发，配合 TUN 模式进行远程开发与 SSH 连接极稳。"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [v2rayN 7.x Windows 安装与 Xray/sing-box 双内核切换教程](/docs/desktop-clients/v2rayn-windows-guide)
+> 2. [macOS Stash 配置教程：增强模式、规则覆写与 Apple Silicon 省电优化](/docs/desktop-clients/stash-macos-guide)
+> 3. [Loon iOS 客户端上手教程：插件生态与自动化节点优选](/docs/mobile-clients/loon-ios-guide)
+> 4. [电信 / 联通 / 移动三网晚高峰 QoS 机制与入口选择策略](/docs/protocols-lines/isp-peak-qos-and-entries)
+> 5. [环球梯深度评测（2027 实测）：IEPL 专线 + VLESS 与 30GB 永久备用包实测](/docs/provider-reviews/huanqiuti)
+> 6. [浪网 (WaveNet) 深度评测（2027 实测）：BGP 多线纯专线出口与 2.0TB 商业方案解析](/docs/provider-reviews/langwang)
+{/* INTERLOCK_END */}
+
+## 七、常见问题与深度排错 (FAQ)
+
+| 常见故障现象 | 核心排查方向 | 快速解决动作 |
+| :--- | :--- | :--- |
+| **订阅导入报错 `yaml: unmarshal errors`** | 链接格式错误或订阅域名被墙 | 确认复制的是 Clash 专用链接；开启「通过代理更新」或更换服务商备用订阅域名 |
+| **开启系统代理后网页打不开，关闭就正常** | 节点全部超时或本地端口冲突 | 在「代理」页测速确认节点可用；检查 `7897` 端口是否被其他代理软件占用 |
+| **Windows 开启 TUN 后无网络** | 未安装服务模式或与杀毒软件冲突 | 先安装绿色盾牌「服务模式」；在火绒/360/卡巴斯基中将 Clash Verge 目录加入白名单 |
+| **开启 TUN 后微信/钉钉收发图片卡顿** | 局域网或腾讯/阿里域名误入 FakeIP | 在 `fake-ip-filter` 中补全对应域名，并将规则模式切回 `Rule` |
+
+### Q1: Clash Verge Rev 和原版 Clash Verge、Clash for Windows 有什么区别？
+原版 Clash for Windows 与早期 Clash Verge 均已停止维护。`Clash Verge Rev` 是社区接手后的持续迭代分支，完整适配最新的 Mihomo 内核、Windows 11 系统服务模式、macOS Apple Silicon 原生架构以及现代化的覆写脚本引擎，是目前桌面端最安全且活跃的首选。
+
+### Q2: 开启 TUN 模式后，还需要同时开启“系统代理”吗？
+**不需要，建议关闭系统代理。** TUN 模式已经接管了操作系统的底层所有网络流量。如果同时开启系统代理，浏览器请求会先走 HTTP 代理再进内核，而部分检测代理环境变量的应用可能出现重复封装或回环异常。日常使用「仅开 TUN」或「仅开系统代理」二选一即可。
+
+### Q3: 为什么我测速显示所有节点都是 `Timeout`（超时），但其实能上网？
+首先检查系统时间是否准确——如果本机时间与标准时间误差超过 60 秒，VMess、VLESS、Trojan 等依赖时间戳校验的协议会全部握手失败。其次，进入 **设置 → 测速链接**，确认测速 URL 为 `http://www.gstatic.com/generate_204`，部分地区运营商对旧测速地址有干扰。
+
+### Q4: 开启 TUN 模式后，使用公司 VPN（如 Cisco AnyConnect / WireGuard / EasyConnect）冲突怎么办？
+两个虚拟网卡同时抢占默认路由（`0.0.0.0/0`）必然导致断网。解决办法有两种：一是使用公司 VPN 时临时关闭 Clash Verge Rev 的 TUN 模式，仅保留「系统代理」供浏览器使用；二是在 TUN 的 `route-exclude-address` 中将公司 VPN 的内网网段与服务器 IP 显式排除。
+
+### Q5: 订阅更新后，我手动修改的节点排序或自定义规则全没了怎么办？
+千万不要直接点击订阅卡片的「编辑文件」来修改规则，因为每次远程更新订阅都会完整覆盖该 YAML 文件。正确的做法是使用左侧 **订阅 → 全局扩展配置 (Merge)** 或 **全局扩展脚本 (Script)** 注入自定义规则，这样无论订阅更新多少次，你的个性化分流配置都会自动持久化生效。

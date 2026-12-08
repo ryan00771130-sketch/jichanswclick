@@ -1,0 +1,188 @@
+---
+title: 'Hysteria2 协议深度解析：弱网高丢包环境下如何跑满宽带'
+description: '拆解 Hysteria2 基于 QUIC 与 Brutal 拥塞控制的传输机制，分析其适用场景与运营商 UDP QoS 应对策略。'
+category: 'protocols-lines'
+order: 2
+updatedAt: '2026-12-08'
+readingTime: '12 分钟'
+clients: ['Clash Verge Rev', 'sing-box', 'Shadowrocket', 'v2rayN']
+recommendedSlugs: ['mohe', 'dalaoyun', 'heifeng']
+schemaType: 'TechArticle'
+keywords: ['Hysteria2', 'QUIC 代理', 'UDP 拥塞控制', '弱网加速']
+---
+
+import PickCard from '../../../components/mdx/PickCard.astro';
+import CompareSnippet from '../../../components/mdx/CompareSnippet.astro';
+import Callout from '../../../components/mdx/Callout.astro';
+import StepList from '../../../components/mdx/StepList.astro';
+
+在校园网、酒店公共 Wi-Fi、跨省民用宽带以及晚高峰拥堵的公网链路中，你一定遇到过这种令人抓狂的现象：宽带明明是千兆光纤，Ping 值也不算离谱，但一开视频就卡在 360P，下载文件速度只有几百 KB/s。
+
+这背后的元凶往往不是带宽不足，而是**传统 TCP 协议对丢包的过度敏感**。而基于 HTTP/3（QUIC）构建的 **Hysteria2** 协议，正是为了在 3%–15% 的高丢包弱网环境下依然能跑满物理带宽而生的现代传输方案。本文将深入拆解 Hysteria2 的底层工作机制、客户端调优参数，以及应对运营商 UDP QoS 限速的实战策略。
+
+## 一、为什么传统 TCP 代理在弱网下会断崖式降速
+
+目前主流的 VLESS、Trojan、Shadowsocks 默认都运行在 TCP 传输层之上。TCP 诞生于几十年前的有线局域网时代，它的核心假设是：**只要发生丢包，就说明网络严重拥堵**。
+
+基于这个假设，传统 TCP 拥塞控制算法（如 Cubic、Reno）在遇到丢包时会立刻执行以下惩罚动作：
+
+1. **拥塞窗口（cwnd）瞬间折半**：哪怕链路中只是偶发了 2% 的随机丢包（例如无线信号干扰或运营商晚高峰轻微抖动），TCP 发送速率也会立刻砍半，随后再极其缓慢地线性爬升。
+2. **队头阻塞（Head-of-Line Blocking）**：TCP 将所有数据视为单一字节流。在代理隧道中，多个网页标签页的请求复用同一条 TCP 连接时，只要其中 1 个数据包丢失，后续所有已到达的数据包都必须原地等待它重传，导致整个网页加载瞬间卡死。
+3. **TCP-over-TCP 熔断效应**：当你在代理隧道内传输的本来就是 TCP 流量（如 HTTPS 网页、SSH）时，外层代理 TCP 丢包重传会触发内层 TCP 同时超时重传，两层重传叠加会瞬间放大拥堵，导致连接彻底假死。
+
+## 二、Hysteria2 核心机制：QUIC + Brutal 拥塞控制
+
+Hysteria2 彻底抛弃了外层 TCP，改用基于 UDP 的 **QUIC（HTTP/3）** 作为传输载体，并在其上实现了极具针对性的 **Brutal 拥塞控制算法**，从根源上解决了上述三大痛点。
+
+| 技术维度 | 传统 TCP 代理（Trojan / VLESS） | Hysteria2（QUIC + Brutal） |
+| :--- | :--- | :--- |
+| **底层传输协议** | TCP | UDP（标准 QUIC / HTTP/3 封装） |
+| **队头阻塞** | 存在（单流丢包阻塞全局） | 无（多路复用流相互独立，单流丢包互不影响） |
+| **握手延迟** | TCP 1-RTT + TLS 1-RTT | QUIC 0-RTT / 1-RTT 快速建连 |
+| **丢包响应策略** | 触发拥塞避免，窗口折半降速 | 按目标带宽恒定发包，按丢包率自动补发冗余 |
+| **NAT 迁移与切换** | Wi-Fi 切 5G 必然断连重连 | 支持 Connection Migration，切网不断流 |
+| **核心短板** | 怕高丢包、怕长肥管道（高延迟） | 怕运营商针对 UDP 的严格 QoS 限速或阻断 |
+
+### 1. Brutal 拥塞控制：用精准发包对抗随机丢包
+
+Brutal 算法的逻辑非常直白且高效：用户和服务端各自声明自己期望的最大带宽（`up` 与 `down`）。在传输过程中，Hysteria2 不会因为检测到丢包就恐慌性地把速率砍半，而是持续监测实时丢包率 `L`，并以目标速率乘以 `1 / (1 - L)` 的发包节奏进行补偿。
+
+举个直观的例子：假设你的宽带下行是 100Mbps，当前晚高峰公网丢包率高达 10%。传统 TCP 在 10% 丢包下吞吐量往往会暴跌至不足 5Mbps；而 Hysteria2 会在维持 100Mbps 有效载荷的同时，自动多发约 11% 的补偿包来抵消丢包，最终在客户端依然能跑出接近满速的流畅体验。
+
+### 2. HTTP/3 伪装与 Salamander 混淆
+
+为了避免特征识别，Hysteria2 将控制信令完全伪装成标准的 HTTP/3 通信：如果外部探测器向服务端发起普通 HTTP/3 请求，服务端会像一个正常的 Nginx 网站一样返回标准网页内容或反代页面，绝不暴露代理特征。
+
+此外，Hysteria2 还支持可选的 **Salamander（蝾螈）混淆**，在 UDP 载荷外层增加一层基于预共享密钥的随机化加密封装，使流量在网络层看起来完全像无规律的随机字节流，能有效绕过部分只识别标准 QUIC 报文头的简单限速策略。
+
+## 三、客户端实战配置：Mihomo 与 sing-box 调优参数
+
+使用 Hysteria2 时，**最容易踩的坑就是胡乱填写 `up` 和 `down` 带宽参数**。如果把 `down` 设成 `1000 Mbps`，而你实际宽带只有 `100 Mbps`，Brutal 算法会疯狂以超额速率发包，反而把你自家光猫或运营商网关彻底打爆，导致断流。
+
+### 1. Mihomo（Clash Verge Rev / Stash）配置示例
+
+```yaml
+proxies:
+  - name: 'HK-Hysteria2-01'
+    type: hysteria2
+    server: hy2.example.com
+    port: 443
+    # 若服务端开启端口跳跃（Port Hopping），可在此配置端口段
+    ports: 20000-40000
+    password: 'your-strong-password'
+    # 关键：填入你本地宽带的真实上行/下行带宽（建议留 10% 余量）
+    up: '50 Mbps'
+    down: '300 Mbps'
+    sni: 'www.bing.com'
+    skip-cert-verify: false
+    # 可选：若服务端开启 Salamander 混淆则填写
+    obfs: salamander
+    obfs-password: 'your-obfs-password'
+    # 保持心跳，防止 NAT 映射表过期导致闲置断连
+    alpn:
+      - h3
+```
+
+### 2. sing-box 客户端配置示例
+
+在 `sing-box` 中，带宽参数使用整数形式（单位为 Mbps），同时支持开启 `brutal_debug` 或配合 `outbound` 的 `network` 策略精细控制：
+
+```json
+{
+  "type": "hysteria2",
+  "tag": "hk-hy2-out",
+  "server": "hy2.example.com",
+  "server_port": 443,
+  "up_mbps": 50,
+  "down_mbps": 300,
+  "password": "your-strong-password",
+  "obfs": {
+    "type": "salamander",
+    "password": "your-obfs-password"
+  },
+  "tls": {
+    "enabled": true,
+    "server_name": "www.bing.com",
+    "alpn": ["h3"]
+  }
+}
+```
+
+## 四、运营商 UDP QoS 限速机制与应对策略
+
+虽然 Hysteria2 在弱网下堪称神器，但它有一个绕不开的宿敌：**部分地区运营商在晚高峰对 UDP 流量实施的定向 QoS（服务质量限速）**。
+
+由于早年 P2P 下载和 BT 流量大量占用 UDP 带宽，部分省份的电信、移动或校园网出口会对单端口、长时间持续的大流量 UDP 连接进行严格限速（例如直接掐死在 5Mbps 以下，甚至定时丢弃该端口的所有 UDP 包）。
+
+<Callout type="warning" title="部分宽带晚高峰会对 UDP 进行 QoS 限速">
+  如果你在使用 Hysteria2 时发现“前 10 秒跑满千兆，10 秒后突然掉到 0 字节或断流”，这几乎 100% 是本地运营商触发了单端口 UDP QoS 限速。此时切勿死磕单端口，应开启端口跳跃或直接切换至 TCP 专线节点。
+</Callout>
+
+针对 UDP QoS，业界目前有三种行之有效的应对手段：
+
+<StepList title="应对运营商 UDP QoS 的三层防御方案">
+  1. **启用端口跳跃（Port Hopping）**：在服务端通过 iptables/nftables 将一个 UDP 端口段（如 `20000-40000`）映射到 Hysteria2 监听端口，客户端每隔 30 秒自动更换通信端口，让运营商的单流/单端口限速计时器不断重置。
+  2. **合理调低 `up` / `down` 声明值**：不要盲目追求跑满 100% 物理带宽。将声明带宽设为实际宽带的 70%–80%，能大幅降低触发运营商突发流量风控的概率，换取更持久的稳定连接。
+  3. **准备多协议冗余架构**：最彻底的方案是选用同时提供 **IEPL/IPLC 专线（VLESS/Trojan）** 与 **Hysteria2** 的多协议服务商。日常稳定走 TCP 专线，遇到公网波动或弱网环境一键切 Hy2，互为备份。
+</StepList>
+
+## 五、进阶调优：MTU、软路由性能与移动网络适配
+
+在完成基础配置并解决端口跳跃后，如果你希望在 OpenWrt 软路由、iOS/Android 移动端或跨国大文件同步场景中进一步榨干 Hysteria2 的潜力，以下三个进阶细节值得重点关注：
+
+### 1. 避免 UDP 分片与 MTU 黑洞
+
+Hysteria2 基于 UDP 封装 QUIC 数据包，而家庭宽带（尤其是 PPPoE 拨号环境）的默认 MTU 通常为 `1492` 字节，部分校园网或企业 VPN 环境下甚至会低至 `1400` 字节。一旦外层 UDP 报文超过路径最大传输单元（PMTU）且中间路由器丢弃了 ICMP Fragmentation Needed 报文，就会出现“小网页能打开，大图片和视频加载卡死”的典型 MTU 黑洞现象。
+
+虽然 Hysteria2 内核默认支持路径 MTU 探测（PMTUD），但在复杂局域网环境下，建议在路由器端确认开启了 `MSS Clamping`（TCP MSS 钳制），并尽量避免在 Hysteria2 隧道内再嵌套 WireGuard 等其他 UDP 隧道。
+
+### 2. 软路由与多设备并发下的 CPU 瓶颈评估
+
+前文提到 QUIC 运行在用户态，在千兆宽带跑满速时，Hysteria2 对单核 CPU 的算力消耗明显高于内核态转发的 Shadowsocks 或 Trojan。如果你在树莓派、入门级 MT7981/RK3568 软路由上运行 `sing-box` 或 `Mihomo` 作为透明网关，开启 Hysteria2 高速下载时应留意路由器的 CPU 占用率：当单核占用率持续飙升至 95% 以上时，数据包处理延迟会显著增加，反而导致吞吐下降。对于低算力路由器，建议将 `down` 上限适当调低至路由器能稳定承受的速率（例如 200–300Mbps），既能保证全屋流畅观看 4K 视频，又能避免路由器过热死机。
+
+### 3. 移动 5G 与 Wi-Fi 之间的无缝切换优势
+
+传统 TCP 代理依赖“源 IP + 源端口 + 目标 IP + 目标端口”四元组标识一条连接，只要你走出家门从 Wi-Fi 切到 5G，手机 IP 一变，所有正在加载的视频、语音通话和 SSH 终端都会立刻中断重连。而 Hysteria2 继承了 QUIC 的**连接迁移（Connection Migration）**特性，使用独立的 Connection ID 标识会话，即便底层网络 IP 切换，只要服务端与客户端支持，会话依然可以在毫秒内平滑续传，非常适合经常在地铁、高铁或移动办公场景下使用的用户。
+
+## 六、Hysteria2 与其他弱网方案对比及选型
+
+如果你所在网络环境复杂，建议优先选择同时支持 Hysteria2、VLESS 与 Trojan 三协议的服务商，这样无论在家中光纤、公司内网还是出差酒店，都能随时切到最稳的协议。
+
+<CompareSnippet
+  slugs={['mohe', 'dalaoyun', 'heifeng']}
+  title="支持 Hysteria2 抗丢包协议的代表方案横向对比"
+/>
+
+<PickCard
+  slug="mohe"
+  label="Hysteria2 满速实测方案"
+  note="同时提供 Hysteria2、VLESS 与 Trojan 三协议，弱网环境一键切 Hy2 即可拉满带宽。"
+/>
+
+
+{/* INTERLOCK_START */}
+> **延伸实操与站内关联阅读**：结合本篇主题，建议同步查阅以下 6 篇深度文档形成完整知识闭环：
+> 1. [VLESS Reality 与 Trojan 协议对比：2027 抗特征检测与性能实测](/docs/protocols-lines/vless-reality-vs-trojan)
+> 2. [电信 / 联通 / 移动三网晚高峰 QoS 机制与入口选择策略](/docs/protocols-lines/isp-peak-qos-and-entries)
+> 3. [闪电鼠深度评测（2027 实测）：IEPL 专线多协议兼容与专线独享流量包解析](/docs/provider-reviews/shandianshu)
+> 4. [灵动云深度评测（2027 实测）：Trojan 专线接入、1.0 倍率与大流量团队方案解析](/docs/provider-reviews/lingdongyun)
+> 5. [订阅拉取失败 / TLS 握手超时排查手册（Clash & 小火箭通用）](/docs/troubleshooting/subscription-fetch-failed)
+> 6. [2027 新手避坑与节点选购总纲：如何一眼分辨真专线与伪中转](/docs/buying-guide/2027-airport-selection-guide)
+{/* INTERLOCK_END */}
+
+## 七、常见问题与排障（FAQ）
+
+### Q1: Hysteria2 速度确实快，但为什么感觉手机电量掉得比 Trojan 快？
+这是因为传统 TCP 协议的加解密与分段重组主要由操作系统内核（Kernel）和网卡硬件卸载（TSO/GRO）完成，CPU 占用极低；而 QUIC/Hysteria2 目前运行在用户态（User Space），高速下载时每个 UDP 数据包都需要经过内核态与用户态的频繁拷贝以及高强度加解密。建议在手机端日常刷文字、社交软件时优先使用 VLESS/Trojan，仅在弱网或看高码率视频时切至 Hysteria2。
+
+### Q2: 开启 Hysteria2 后，玩网游或打语音电话延迟会更低吗？
+延迟（Ping）主要由物理光纤距离和路由跳数决定，Hysteria2 并不能突破光速降低最低延迟。但它的优势在于**大幅降低高丢包环境下的延迟抖动（Jitter）和卡顿感**。如果链路本身不丢包（如 IEPL 专线），Hysteria2 的游戏延迟与 Trojan/SS 基本一致；如果链路丢包严重，Hysteria2 的语音和游戏流畅度会明显优于 TCP 协议。
+
+### Q3: 为什么我把 `down` 填成了 `1000 Mbps`，速度反而比填 `200 Mbps` 慢？
+这是 Brutal 算法的典型误用。当你声明 `1000 Mbps` 但实际链路瓶颈只有 `200 Mbps` 时，服务端会强行以远超瓶颈的速率发包，导致中间路由器缓存瞬间溢出并产生 80% 以上的雪崩式丢包。Brutal 检测到丢包后又会进一步加大发包补偿，最终陷入恶性循环。**务必按实际宽带测速结果的 80%–90% 填写 `up` 和 `down`。**
+
+### Q4: 公司内网或学校机房完全连不上 Hysteria2，是什么原因？
+很多企业防火墙和高校安全网关会直接封禁除 53（DNS）和 443（部分放行）以外的所有出站 UDP 流量，或者直接一刀切禁用 UDP 443（QUIC）以强制浏览器回退到 HTTP/2 便于审计。遇到这种纯 UDP 封锁环境，Hysteria2 无法建立握手，请直接切换回基于 TCP 443 的 Trojan 或 VLESS 节点。
+
+### Q5: 端口跳跃（Port Hopping）在 Clash Verge Rev 里怎么确认是否生效？
+在 Clash Verge Rev 的“连接（Connections）”面板中，筛选目标 Hysteria2 节点，观察持续下载过程中目标端口是否按周期变化，或者查看内核日志（Logs）中是否输出了类似 `hopped to port xxxxx` 的切换记录。如果服务端未开启端口跳跃而客户端强行填写了 `ports` 范围，会导致跳到未监听端口时瞬间断流，因此该参数必须与服务端配置严格一致。
